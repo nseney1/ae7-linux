@@ -2,25 +2,24 @@
 
 **Goal.** Let a user choose headphones, speakers, or an optical receiver, understand what the microphone is using, and return to the previous configuration. Target stock Linux Mint 22.3 and Ubuntu 24.04 LTS on x86-64 first. Verify each installation separately.
 
-## How a signal reaches the desk
+## Native ALSA architecture
+
+The Blood CLI and a future desktop panel share one core. It talks to the existing Linux driver through `libasound`. The card controls, direct audio tests and diagnostics must work without any desktop sound server installed. Ordinary applications can keep using their own audio stack.
 
 ```text
-Application
-    │
-    ▼
-PipeWire + WirePlumber     application routing, card profile, active port
-    │
-    ▼
-ALSA + Linux HDA          streams, card controls, codec and DSP initialization
-    │
-    ▼
-AE-7 (SB1800) ── headphone out ────► SB1521 knob and headphone jacks
-              ◄─ shared mic/line ─── SB1521 microphone path OR line source
-              ├─ three analog outs ► front, rear, center/subwoofer
-              └─ optical out ──────► S/PDIF receiver
+Blood CLI or panel
+    ├─ ALSA control API ─────► mixer, routing, jack state, stream inventory
+    ├─ ALSA PCM API ─────────► explicit playback or capture tests only
+    └─ optional integration ─► desktop application routes and defaults
+
+Linux HDA + CA0132 ─► AE-7 (SB1800)
+                       ├─ headphone out ─► SB1521 knob and headphones
+                       ◄─ mic/line jack ── SB1521 microphone or line source
+                       ├─ analog outs ───► front, rear, center/subwoofer
+                       └─ optical out ───► S/PDIF receiver
 ```
 
-The Blood application will query the desktop session and ALSA controls alongside this path. Applications keep streaming audio through the usual system devices. The initial design needs no resident service, elevated privileges, custom kernel or replacement firmware.
+Keep the core free of shell commands, desktop libraries and background services. The only audio library it needs is ALSA. Select explicit hardware interfaces because the ALSA `default` device can lead to a sound server. The native option controls the card without taking over unrelated applications.
 
 ## Hardware baseline
 
@@ -40,41 +39,57 @@ The desktop called the active input **Line In** while ALSA reported **Microphone
 
 Use [Anomaly’s Blood](https://github.com/anomalyco/blood) for the CLI, device matching, validation, state comparison, and later the UI. Pin [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29) in the first package manifest. Use the [Blood C interface](https://github.com/anomalyco/blood/blob/dev/docs/guide/ffi.md) and [ALSA control API](https://www.alsa-project.org/alsa-doc/alsa-lib/group___control.html). Keep any C adapter small and specific to ALSA handle lifetime and typed values.
 
-A disposable Linux build with Blood 0.0.29 and Clang 19.1.1 called `snd_card_get_index` directly and used a C adapter to open ALSA with `SND_CTL_READONLY`. Reads of `Output Select`, `Input Source` and `Surround Channel Config` matched `amixer`. Native tests covered a readable output mode, a missing element and a switch supplied in place of an enum. This verified the interface on the test machine. The experiment was temporary and used its known ALSA card name. Automatic discovery is still to be built.
+### What the native experiment established
 
-### 1. Explain the current route
+A disposable Blood 0.0.29 build with Clang 19.1.1 used a small C adapter for ALSA handles. In the first trial, resolving the string `Creative` caused read/write control opens even though the final read requested `SND_CTL_READONLY`. No mixer values were written. ALSA’s [name lookup](https://github.com/alsa-project/alsa-lib/blob/master/src/control/cards.c) can [open control devices with write access](https://github.com/alsa-project/alsa-lib/blob/master/src/control/control_hw.c) while matching names.
 
-Proposed command `ae7 status`. Keep it read-only and usable without PipeWire.
+In the second trial the test harness resolved the numeric card from sysfs and checked the codec. With `wpctl` unable to reach PipeWire in the isolated test environment, the Blood process read `Output Select`, `Input Source` and `Surround Channel Config`. All three matched `amixer`. A system call trace showed only read-only control opens on the selected card, no socket connections, no mixer writes and no PCM opens. Native tests covered a valid enumeration, a missing control and a switch supplied as an enum.
 
-1. Enumerate ALSA cards with `snd_card_next`. Resolve each PCI parent through `/sys/class/sound/cardN/device`. Match device, subsystem and codec together. Handle zero or multiple matches explicitly. Never assume a fixed card number or trust a label alone.
-2. For a match, open `hw:N` read-only. Use `snd_ctl_elem_list`, `snd_ctl_elem_info` and `snd_ctl_elem_read`. Discover the interface, name, index, type, range, enum labels and access flags at runtime. Close all handles, including on failure. Report failures by element and preserve the ALSA error.
-3. Match the same PCI device to its [PipeWire and WirePlumber](https://pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/alsa.html) profile, active ports and defaults. Discover capabilities at runtime because WirePlumber versions differ across distributions. Distinguish the application's target from the system default. Keep session errors separate from missing hardware. Avoid saving device serial numbers, application names or raw dumps.
-4. Display the actual values side by side. For example, a valid speaker route can still be silent when an application sends audio to another card. Offer a next check without changing defaults.
+This demonstrates direct reads while the host desktop keeps running. The temporary build did not implement discovery inside Blood, switch outputs, open audio streams or test a machine with the desktop packages removed.
 
-**Exit test.** Compare the report with [independent read-only tools](testing.md). Run with a different card order, a missing session and inaccessible controls. No settings change, including on errors.
+### 1. Identify the hardware without opening a stream
 
-### 2. Switch analog routes safely
+Proposed command `ae7 status`. It must work at a text console with normal sound device permissions.
 
-Proposed command `ae7 route` with a preview by default. Make changes only after explicit confirmation. Recheck the target, stop if it changed, and keep a before/after record of the affected controls.
+1. Inspect `/sys/class/sound/cardN/device`. Match both PCI ID pairs and check the codec for the same card. Reject ambiguous matches and malformed data. Re-resolve the numeric index after boot or device changes.
+2. Open the [ALSA control device](https://www.alsa-project.org/alsa-doc/alsa-lib/control_plugins.html) `hw:N` with `SND_CTL_READONLY`. Verify `snd_ctl_type` is `SND_CTL_TYPE_HW` and recheck card identity. Do not fall back to `default`.
+3. Discover controls through `snd_ctl_elem_list`, `snd_ctl_elem_info` and `snd_ctl_elem_read`. Match interface, name, index, device and subdevice. Read type, range, enum labels and access flags at runtime. Never persist numeric control IDs.
+4. List playback and capture by direction using [`snd_ctl_pcm_next_device` and `snd_ctl_pcm_info`](https://github.com/alsa-project/alsa-lib/blob/master/include/control.h). Show availability as a snapshot. Report inaccessible controls and preserve the ALSA error. Close every handle on success or failure.
+5. Support a bounded watch for control changes with `snd_ctl_subscribe_events`, `snd_ctl_wait` and `snd_ctl_read`. A timeout is distinct from disconnection. Recheck the device after suspend or replacement.
 
-| User choice | Desktop operation | Card state to verify |
+**Exit test.** Match the [independent checks](testing.md) with no audio session. Require zero writes, PCM opens and desktop connections. Verify card renumbering, missing permissions, absent controls and a busy capture device.
+
+### 2. Control the card directly
+
+Proposed command `ae7 route`. Preview changes by default. After confirmation, revalidate the hardware and selected control metadata, then open a separate writable handle for the operation. Use `snd_ctl_elem_write` only for planned changes. Read back every value.
+
+| User choice | ALSA controls to coordinate | Independent check |
 | --- | --- | --- |
-| SB1521 or direct headphones | Select the analog headphone port if exposed | `Output Select` = `Headphone`, auto detection and current gain |
-| Stereo speakers | Select the stereo speaker route | `Output Select` = `Speakers`, `Surround Channel Config` = `2.0` |
-| 5.1 speakers | Select the analog 5.1 profile, preserve capture when available | `Speakers`, layout `5.1`, channel mutes and bass settings |
-| Module microphone or line source | Choose the matching capture port | `Input Source` = `Microphone` or `Line In`, capture mute and boost |
+| SB1521 or direct headphones | `Output Select` = `Headphone`, auto detection and current gain | Both module sockets and knob work at low volume |
+| Stereo speakers | `Output Select` = `Speakers`, `Surround Channel Config` = `2.0` | Left and right reach the front pair |
+| 5.1 speakers | `Speakers`, layout `5.1`, channel mutes and bass settings | Six distinct channels reach the intended speakers |
+| Mic or line source | `Input Source` = `Microphone` or `Line In`, capture mute and boost | Only the intended signal reaches capture |
+| Digital output | IEC958 switch and status, digital PCM identity | Receiver reports the chosen format |
 
-[PipeWire's mixer path](https://github.com/PipeWire/pipewire/blob/1.0.5/spa/plugins/alsa/mixer/paths/analog-output.conf.common#L182-L192) already maps `Output Select`. Let the session manager change routes first. Re-enumerate nodes after a profile change. Only change a remaining card-specific setting when the preview explicitly includes it. The [driver's auto detection](https://github.com/torvalds/linux/blob/v7.0/sound/hda/codecs/ca0132.c#L4467-L4517) can override manual selection. Never silently toggle it or force an unavailable port.
+The [driver’s auto detection](https://github.com/torvalds/linux/blob/v7.0/sound/hda/codecs/ca0132.c#L4467-L4517) can override manual selection. Expose it explicitly. Never infer that the SB1521 is attached from a jack flag. Allow a deliberate manual route when detection is unreliable and the physical path has been checked.
 
-**Rollback.** Stop playback before switching. Never raise volume, gain or mic boost automatically. Verify each write and wait a bounded time for the session to settle. On a failure, restore the previous profile and ports, then restore only controls changed by this operation if the same device and expected state still exist. Keep a conflicting external change intact. Report any partial restoration and leave unexpected output muted where possible.
+**Rollback.** Stop test playback and lower volume before switching. Never increase gain or mic boost automatically. Snapshot only affected controls. If a write fails, restore changes in reverse order when the identity still matches and the current values are still ours. Report partial restoration. If another client changes the route, stop and report the conflict instead of repeatedly overwriting it.
 
-### 3. Verify surround and optical output
+### 3. Test audio without a sound server
+
+Keep [PCM stream access](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm.html) separate and opt-in. On the observed card, device 0 is analog duplex, 1 is digital playback and 2 is monitor capture. Discover this mapping each time. Never open the mic automatically.
+
+- Open the selected `hw:N,D` stream with `SND_PCM_NONBLOCK` for a requested test. Report `-EBUSY` if occupied. Leave other processes, services and global defaults alone.
+- Negotiate one combined format, rate and channel configuration with [ALSA hardware parameters](https://www.alsa-project.org/alsa-doc/alsa-lib/group___p_c_m___h_w___params.html). Start with 48 kHz stereo and then verify a six-channel analog configuration. Report the accepted values. Test conversion and mixing separately from raw hardware support.
+- Treat [configured plugins](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm_plugins.html) as a distinct path. The [HDA IEC958 configuration](https://github.com/alsa-project/alsa-lib/blob/master/src/conf/cards/HDA-Intel.conf) can change mixer values when opened. Status must never open it just to check availability.
+
+#### Confirm analog and optical output
 
 Test discrete 5.1 through the three analog outputs. Treat these optical cases independently.
 
 - **Stereo PCM** requires left and right confirmation at the receiver.
 - **Encoded passthrough** uses an already encoded stream, a compatible player and a receiver that reports the expected format.
-- **Live AC-3 encoding** uses a separate software path where available. The observed [IEC958 AC-3 profile](https://github.com/PipeWire/pipewire/blob/1.0.5/spa/plugins/alsa/mixer/profile-sets/default.conf#L167-L185) maps to [ALSA’s A52 encoder](https://github.com/alsa-project/alsa-plugins/blob/master/doc/a52.txt). Verify receiver decoding and each channel independently.
+- **Live AC-3 encoding** uses a separate software path where available. Test [ALSA’s A52 encoder](https://github.com/alsa-project/alsa-plugins/blob/master/doc/a52.txt) without a desktop profile. Verify receiver decoding and each channel.
 
 Optical 5.1 requires an encoded format here. A profile name cannot establish vendor encoder support or simultaneous analog and digital output.
 
@@ -84,8 +99,13 @@ Discover `AE-5: Headphone Gain` and `AE-5: Sound Filter` by their actual ALSA la
 
 After the CLI passes the [hardware matrix](testing.md), reuse its logic in a desktop panel. Test a user-installed build before packaging a removable Debian package. Keep device-specific settings opt-in. Exercise a clean install, upgrade, removal and restoration on both target distributions.
 
+### 5. Integrate where it helps
+
+- **Native profiles.** Evaluate an AE-7-specific [ALSA Use Case Manager](https://www.alsa-project.org/alsa-doc/alsa-lib/group__ucm.html) profile after verifying the physical routes. Check the [upstream profiles](https://github.com/alsa-project/alsa-ucm-conf) first. Keep this optional and match narrowly so other HDA cards retain their configuration.
+- **Optional desktop integration.** A separately loaded component can compare [PipeWire and WirePlumber](https://pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/alsa.html) ports, profiles and application targets with the hardware state. [Desktop mixer paths](https://github.com/PipeWire/pipewire/blob/1.0.5/spa/plugins/alsa/mixer/paths/analog-output.conf.common#L182-L192) can also set `Output Select`. Pick a single owner for each change, then verify the result. Losing the desktop connection must leave native controls usable.
+
 ## When to work on the kernel
 
 If direct ALSA works and desktop routing fails, isolate the session profile, ports and policy first. If the same fault occurs through ALSA on a known-good cable and direct card jack, reproduce it across distribution kernels. Record the exact versions, DSP status and minimal steps. Compare the matching distribution source with upstream before proposing an AE-7-specific fix. Keep any Linux patches in the [kernel’s contribution and licensing process](https://docs.kernel.org/process/license-rules.html).
 
-Hardware observations and source review took place on 2026-12-31 between 20:41 and 20:53 UTC. The linked upstream versions provide a reference for comparison with distribution builds.
+Hardware observations and source review on 2026-12-31 UTC began at 20:41. Native isolation was checked at 21:04. The linked upstream versions provide a reference for comparison with distribution builds.

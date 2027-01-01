@@ -16,6 +16,12 @@ priv fn static_change(p: f64, threshold: f64, ratio: f64, width: f64) -> f64 {
     c * q * q / (2.0 * width)
 }
 
+priv fn envelope(prior: f64, target: f64, attack: f64, release: f64, rate: u64) -> f64 {
+    let tau = if target < prior { attack } else { release }
+    let alpha = if tau == 0.0 { 0.0 } else { std.f64.exp(-1.0 / (tau * rate.to_f64())) }
+    alpha * prior + (1.0 - alpha) * target
+}
+
 priv fn trial(args: [str]) -> Vec<f64> fails { Error } {
     if args.len() < 9 || args.len() > 4103 || args.len() % 2 != 1 {
         fail Error { message: "shape" }
@@ -51,9 +57,7 @@ priv fn trial(args: [str]) -> Vec<f64> fails { Error } {
             let r = dry[2 * i + 1]
             let p = std.num.max(l.abs(), r.abs())
             let target = if fixed { db } else { static_change(p, db, ratio, width) }
-            let tau = if target < gain { attack } else { release }
-            let alpha = if tau == 0.0 { 0.0 } else { std.f64.exp(-1.0 / (tau * 48000.0)) }
-            gain = alpha * gain + (1.0 - alpha) * target
+            gain = envelope(gain, target, attack, release, 48000)
             let factor = std.f64.pow(10.0, gain / 20.0)
             // Truncate the inclusive detector at the last available frame.
             let peak = p

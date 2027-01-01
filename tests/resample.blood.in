@@ -50,6 +50,16 @@ priv fn resample(source: Program, fi: u64, fo: u64, cancel: i32, meter: bool) ->
     if meter && (fi <= 48000 || fo != 48000) {
         fail Error { message: "invalid meter conversion" }
     }
+    convert_stereo(source, Vec.new<f64>(), fi, fo, cancel, meter)?
+}
+
+// The optional interleaved input is the short processed fixture's f64
+// buffer. Never round it to an intermediate PCM representation.
+priv fn convert_stereo(source: Program, signal: [f64], fi: u64, fo: u64, cancel: i32, meter: bool)
+    -> Conversion needs { Interrupt } fails { Error } {
+    if !signal.is_empty() && (signal.len() != 2*source.frames || fi == fo || meter) {
+        fail Error { message: "invalid conversion input" }
+    }
     let a = fi
     let b = fo
     while b != 0 {
@@ -95,7 +105,10 @@ priv fn resample(source: Program, fi: u64, fo: u64, cancel: i32, meter: bool) ->
         // last aligned output. No upsampled signal or padded programme.
         while n <= newest {
             let i = 2*(n % span)
-            if n < source.frames {
+            if n < source.frames && !signal.is_empty() {
+                ring[i] = signal[2*n]
+                ring[i+1] = signal[2*n+1]
+            } else if n < source.frames {
                 ring[i] = normalized(source, 2*n)
                 ring[i+1] = normalized(source, 2*n+1)
             } else {

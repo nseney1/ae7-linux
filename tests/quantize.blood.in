@@ -1,0 +1,21 @@
+// Test-only final rounding in destination counts. One caller owns the
+// two seeded streams for an entire render, including the last short block.
+priv fn fixture_word(mut state: u64) -> f64 {
+    state = (state * 48271) % 2147483647
+    state.to_f64() / 2147483647.0
+}
+
+priv fn final_count(value: f64, scale: i64, dither: bool, mut state: u64) -> i64 fails { Error } {
+    let x = value
+    if !x.is_finite() { fail Error { message: "range" } }
+    let half = scale.to_f64()
+    if dither {
+        if x < -half + 1.5 || x > half - 2.5 { fail Error { message: "range" } }
+        let a = fixture_word(mut state)
+        let b = fixture_word(mut state)
+        x = x + (a - b)
+    }
+    let rounded = x.round_ties_even()
+    if rounded < -half || rounded >= half { fail Error { message: "range" } }
+    rounded.to_i64()
+}

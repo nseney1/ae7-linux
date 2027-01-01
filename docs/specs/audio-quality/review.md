@@ -10,6 +10,8 @@ The [continuous reference](peak-budget.md) exposed a larger miss than the origin
 
 Follow-up at `b264509` on 2027-01-01 UTC separated [reconstruction uncertainty](band-model.md) from numerical error. The unequal-channel timing case reversed the favorable initial screening result. [Linked duplex cases](duplex.md) now distinguish possible ring occupancy from cumulative counts and unknown downstream delay. The trial stops before its peer in additional cases. The price of those checks rose as periods shortened. The native loop, qualification and physical evidence have not changed.
 
+The [combined reference](chain.md) adds three checks after the private dry experiment. A change hidden by final quantization still invalidates the source. Delay units are separate for the FIR and converter. A blocked reference pipe no longer defers interruption. The private sink excludes processed stages. Finite peak error and transient overshoot still block a protective ceiling.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.

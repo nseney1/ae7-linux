@@ -24,6 +24,10 @@ On 2027-01-01 UTC, 390 paired offline measurements covered conversion, loudness 
 
 On 2027-01-01 UTC, a test-only executable prepared a generated stereo pattern and, in the delivery trial, rechecked it and saved a new private file after a one-off pseudo-terminal exchange. In 30 alternating pairs at 96 kHz for ten seconds of S32 the delivery cost 6.954 ms more CPU at the median than preview. Maximum delivery elapsed was 1438.419 ms including synchronization. A second run using refusal at the same prompt as the control found 16976 KiB peak memory through review, excluding the subsequent file write. These Linux results depend on storage, load and process setup. The source note at `docs/specs/audio-quality/private-delivery.md` preserves both runs, the launcher's memory overhead and the observed failures.
 
+## In-memory rendering
+
+The source experiment in `docs/specs/audio-quality/chain.md` compared dry and processed bytes on 2027-01-01 UTC. For 8193 generated 24-bit stereo frames at 96 kHz, the 44.1 kHz, 16-bit result included a fixed filter, linked dynamics, conversion, triangular dither and final peak measurement. Median CPU rose from 1.306 to 13.664 ms and elapsed p95 from 1.919 to 18.414 ms. The highest process peak RSS rose from 2964 to 3896 KiB. These 30 pairs include process startup and different amounts of comparison data. No audio was sent to a file or device.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

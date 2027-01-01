@@ -28,6 +28,15 @@ def build(root, name):
     if name == "export":
         # Share the typed plan and the byte-preserving integer renderer.
         body = prefix("render", "priv fn extent(") + body
+        body = (ROOT / "tests/quantize.blood.in").read_text() + body
+    if name == "render":
+        # The file sink includes none of the processing stages.
+        body = (prefix("filter", "priv fn filter_trial(")
+                + prefix("dynamics", "priv fn trial(")
+                + prefix("resample", "priv fn conversion(")
+                + prefix("peaks", "priv fn peak_trial(")
+                + (ROOT / "tests/quantize.blood.in").read_text()
+                + (ROOT / "tests/chain.blood.in").read_text() + body)
     main.write_text(original + body)
     manifest = (ROOT / "package.blood").read_text()
     (root / "package.blood").write_text(manifest.replace('libs: ["asound"]', 'libs: []'))

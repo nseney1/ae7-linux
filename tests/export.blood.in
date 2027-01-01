@@ -44,11 +44,6 @@ priv fn original_pattern(src: Program, cancel: i32) needs { Interrupt } fails { 
     }
 }
 
-priv fn fixture_word(mut state: u64) -> f64 {
-    state = (state * 48271) % 2147483647
-    state.to_f64() / 2147483647.0
-}
-
 priv fn fixture_round(args: [str]) -> str fails { Error } {
     let blocked = args[0] == "tpdf-blocks"
     let seeded = blocked || args[0] == "tpdf-seeds"
@@ -81,17 +76,8 @@ priv fn round_block(args: [str], dither: bool, mut states: [u64]) -> str fails {
     let result = ""
     for i in 0..args.len() {
         let x = std.num.parse_f64(args[i]) catch { std.Malformed { .. } => fail Error { message: "range" } }
-        if !x.is_finite() { fail Error { message: "range" } }
-        if dither {
-            if x < -32766.5 || x > 32765.5 { fail Error { message: "range" } }
-            let side = i % 2
-            let a = fixture_word(mut states[side])
-            let b = fixture_word(mut states[side])
-            x = x + (a - b)
-        }
-        let rounded = x.round_ties_even()
-        if rounded < -32768.0 || rounded > 32767.0 { fail Error { message: "range" } }
-        result.push("${rounded.to_i64()} ")
+        let rounded = final_count(x, 32768, dither, mut states[i%2])?
+        result.push("$rounded ")
     }
     result
 }

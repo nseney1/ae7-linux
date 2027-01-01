@@ -41,6 +41,8 @@ Validate the interpolation filter, gain compensation, boundary history and final
 
 For example, consider two adjacent S16 samples of 16384 surrounded by zeros. The stored peak is 0.5 of full scale. Ideal sinc interpolation gives 2/π, about 0.636620, halfway between them. A short experimental filter gave about 0.634098 on this example. Even rounding 16383.5 to 16384 in the last step can take that ideal peak across a proposed limit of 0.636610. These fractions illustrate a calculation. They give no listening recommendation or general safety margin.
 
+In one [in-memory test](../performance.md#in-memory-rendering) on 2027-01-01 UTC, the right channel of a generated stereo signal peaked at 0.176910 after the final rounding step and at 0.182368 on a finite reconstruction grid. The test rechecked the original words even when changing one bit made no difference to the reduced-precision result. Any change to the original, settings or output invalidates that comparison. No processed file or live command is available.
+
 ## Normalization
 
 Static normalization applies a common gain. Relative dynamics are preserved while the path stays linear and has headroom. Album normalization uses one gain across tracks to retain intentional contrasts. Track normalization can change the balance between tracks. [EBU R 128](https://tech.ebu.ch/publications/r128) uses −23 LUFS in a broadcast context. It sets no listening level for headphones.

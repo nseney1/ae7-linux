@@ -1,0 +1,209 @@
+// One closed, in-memory comparison. No authority, asset or destination
+// can be selected by the fixture. The v1 method names fix coefficients,
+// stage order, dB settings, state reset and channel interpretation.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Chain {
+    schema: str
+    rate_hz: u64
+    format: str
+    frames: u64
+    channels: Vec<str>
+    stages: Vec<str>
+    initial: str
+    tail: str
+    output_hz: u64
+    output_format: str
+    dither: str
+    seeds: Vec<u64>
+    block: u64
+    peak_policy: str
+    destination: str
+}
+
+@derive(std.Json)
+struct ChainSummary {
+    full: u64
+    start: u64
+    kept: u64
+    frames: u64
+    factor: u64
+    rate_hz: u64
+    format: str
+    fir_delay_frames: u64 = 2
+    src_tick_hz: u64 = 0
+    src_delay_ticks: u64 = 0
+    src_lookahead_frames: u64 = 0
+    minimum_db: f64 = 0.0
+    qualified: bool = false
+    state: str = "unqualified"
+    sample_peak: Vec<f64> = []
+    peak: Vec<f64> = []
+    bytes: u64 = 0
+}
+
+priv fn chain_scale(format: str) -> i64 fails { Error } {
+    match format {
+        "S16_LE" => 32768,
+        "S24_IN32_LE" => 8388608,
+        "S32_LE" => 2147483648,
+        _ => fail Error { message: "invalid chain" }
+    }
+}
+
+priv fn chain_rate(rate: u64) -> bool {
+    rate == 44100 || rate == 48000 || rate == 88200 || rate == 96000
+}
+
+priv fn resolve_chain(raw: str) -> Chain fails { Error } {
+    if raw.len() > 1024 { fail Error { message: "invalid chain" } }
+    let c = std.json.decode<Chain>(raw) catch {
+        std.json.Bad { .. } => fail Error { message: "invalid chain" }
+    }
+    if c.schema != "ae7.chain.fixture.v1" || c.destination != "compare" || c.initial != "zero" ||
+       c.channels.len() != 2 || c.channels[0] != "FL" || c.channels[1] != "FR" ||
+       !chain_rate(c.rate_hz) || !chain_rate(c.output_hz) || c.frames == 0 ||
+       (c.tail != "aligned" && c.tail != "full") || c.block == 0 || c.block > 256 {
+        fail Error { message: "invalid chain" }
+    }
+    if c.peak_policy != "observe" { fail Error { message: "unqualified peak" } }
+    let input = chain_scale(c.format)?
+    let output = chain_scale(c.output_format)?
+    if c.dither == "tpdf" {
+        if input <= output || c.seeds.len() != 2 || c.seeds[0] == c.seeds[1] {
+            fail Error { message: "invalid chain" }
+        }
+        for x in c.seeds {
+            if x == 0 || x >= 2147483647 { fail Error { message: "invalid chain" } }
+        }
+    } else if c.dither != "none" || !c.seeds.is_empty() { fail Error { message: "invalid chain" } }
+    if c.stages.len() < 3 || c.stages[0] != "half" || c.stages[1] != "fir5" {
+        fail Error { message: "invalid chain" }
+    }
+    let i: u64 = if c.stages[2] == "linked" { 3 } else { 2 }
+    if c.output_hz != c.rate_hz {
+        if i >= c.stages.len() || c.stages[i] != "convert" { fail Error { message: "invalid chain" } }
+        i = i+1
+    }
+    if i+1 != c.stages.len() || c.stages[i] != "quantize" { fail Error { message: "invalid chain" } }
+    c
+}
+
+// Bound both clocks before adding a tail or multiplying. At most 8197
+// filtered frames, 8193 final frames, 102401 coefficients and factor 8.
+priv fn chain_extent(c: Chain) -> ChainSummary fails { Error } {
+    if c.frames > 8193 { fail Error { message: "chain budget" } }
+    let full = c.frames+4
+    let start: u64 = if c.tail == "aligned" { 2 } else { 0 }
+    let kept = full-2*start
+    let frames = (kept*c.output_hz+c.rate_hz-1)/c.rate_hz
+    if frames > 8193 { fail Error { message: "chain budget" } }
+    let factor: u64 = if c.output_hz == 44100 { 8 } else if c.output_hz == 96000 { 2 } else { 4 }
+    ChainSummary { full, start, kept, frames, factor, rate_hz: c.output_hz, format: c.output_format.clone() }
+}
+
+// Direct, full convolution from zero state. Apply 1/2 before the FIR,
+// whose coefficient L1 norm is 1.25. No automatic gain, trim or padding.
+priv fn channel_fir(source: Program, rate: u64, side: u64) -> Vec<f64> fails { Error } {
+    let data = Vec.with_capacity<f64>(source.frames)
+    for i in 0..source.frames { data.push(normalized(source, 2*i+side) * 0.5) }
+    let detail = FilterResult {}
+    filtered("fir", data, rate, mut detail)?
+}
+
+priv fn chain_signal(c: Chain, source: Program, mut out: ChainSummary, cancel: i32)
+    -> Vec<f64> needs { Interrupt } fails { Error } {
+    let left = channel_fir(source, c.rate_hz, 0)?
+    let right = channel_fir(source, c.rate_hz, 1)?
+    if left.len() != out.full || right.len() != out.full { fail Error { message: "filter extent" } }
+    let signal = Vec.with_capacity<f64>(2*out.kept)
+    let gain = 0.0
+    let linked = c.stages[2] == "linked"
+    let offset: u64 = 0
+    while offset < out.kept {
+        check_cancel(cancel)?
+        let end = std.num.min(out.kept, offset+c.block)
+        for n in offset..end {
+            let i = out.start+n
+            let peak = std.num.max(left[i].abs(), right[i].abs())
+            if !peak.is_finite() || peak > 0.625 { fail Error { message: "filter bound" } }
+            let multiplier = 1.0
+            if linked {
+                let target = static_change(peak, -20.0, 4.0, 6.0)
+                gain = envelope(gain, target, 0.001, 0.010, c.rate_hz)
+                if !gain.is_finite() || gain > 0.0 { fail Error { message: "gain" } }
+                out.minimum_db = std.num.min(out.minimum_db, gain)
+                multiplier = std.f64.pow(10.0, gain/20.0)
+            }
+            signal.push(left[i]*multiplier)
+            signal.push(right[i]*multiplier)
+        }
+        offset = end
+    }
+    signal
+}
+
+priv fn chain_words(c: Chain, signal: [f64], mut out: ChainSummary, cancel: i32)
+    -> Program needs { Interrupt } fails { Error } {
+    let frames = out.frames
+    let conversion = c.rate_hz != c.output_hz
+    let converted = if conversion {
+        let view = Program { frames: signal.len()/2, source_format: "binary64" }
+        convert_stereo(view, signal, c.rate_hz, c.output_hz, cancel, false)?
+    } else {
+        Conversion { p: 1, q: 1, delay: 0, tick_hz: c.rate_hz, frames: signal.len()/2, complete_hops: 0 }
+    }
+    if converted.frames != frames { fail Error { message: "conversion extent" } }
+    out.src_tick_hz = converted.tick_hz
+    out.src_delay_ticks = converted.delay
+    out.src_lookahead_frames = converted.max_lookahead
+    let half = chain_scale(c.output_format)?
+    let words = Program { frames, source_format: c.output_format.clone() }
+    if half == 32768 { words.narrow = Vec.with_capacity<i16>(frames*2) }
+    else { words.wide = Vec.with_capacity<i32>(frames*2) }
+    let dither = c.dither == "tpdf"
+    let seeds = [0u64, 0]
+    if dither {
+        seeds[0] = c.seeds[0]
+        seeds[1] = c.seeds[1]
+    }
+    let offset: u64 = 0
+    while offset < frames {
+        check_cancel(cancel)?
+        let end = std.num.min(frames, offset+c.block)
+        for i in offset..end {
+            for side in 0..2 {
+                let x = if !conversion { signal[2*i+side] }
+                        else if side == 0 { converted.left[i] } else { converted.right[i] }
+                let code = final_count(x*half.to_f64(), half, dither, mut seeds[side])?
+                if half == 32768 { words.narrow.push(code.to_i16()) }
+                else if half == 8388608 { words.wide.push((code*256).to_i32()) }
+                else { words.wide.push(code.to_i32()) }
+            }
+        }
+        offset = end
+    }
+    words
+}
+
+priv fn freeze_chain(raw: str) -> FrozenComparison needs { std.sys.Fs, Interrupt } fails { Error } {
+    let c = resolve_chain(raw)?
+    let out = chain_extent(c)?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let input = ["analyze", "pcm", "source", "${c.rate_hz}", c.format.clone(), "${c.frames}"]
+    let source = analysis_source(input, token.fd)?
+    let signal = chain_signal(c, source, mut out, token.fd)?
+    let words = chain_words(c, signal, mut out, token.fd)?
+    let frozen = bypass(words, token.fd)?
+    out.bytes = frozen.len()
+    // Measure exactly the packed integer result at its own rate. Never
+    // authorize a ceiling from the finite detector or emit the trace.
+    let peaks = reconstruct(words, out.factor)
+    out.sample_peak = [peaks.sample_peak, peaks.right_sample_peak]
+    out.peak = [peaks.peak, peaks.right_peak]
+    check_cancel(token.fd)?
+    let result = std.json.encode(out)
+    result.push("\n")
+    FrozenComparison { source, bytes: frozen, result }
+}

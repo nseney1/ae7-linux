@@ -1,0 +1,83 @@
+namespace ae7
+
+// Only a separately connected, attenuated analog stereo loopback is a
+// candidate. Never select the input, boost a level or route feedback here.
+fn measurement_blocker(steps: [Change]) -> str fails { Error } {
+    for step in steps {
+        if step.before.key.name == "Input Source" && label_of(step.before)? != "Line In" {
+            return "select and verify Line In separately"
+        }
+    }
+    for step in steps {
+        let control = step.before
+        let name = control.key.name
+        if (name == "Enable InFX Capture Switch" || name == "Enable OutFX Playback Switch") &&
+           control.count != 1 { return "invalid measurement switch $name" }
+        match name {
+            "HP/Speaker Auto Detect Playback Switch" if control.values[0] != 0 => return "manual output required",
+            "Output Select" => {
+                if label_of(control)? != "Speakers" { return "analog Speakers output required" }
+            },
+            "Surround Channel Config" => {
+                if label_of(control)? != "2.0" { return "stereo 2.0 layout required" }
+            },
+            "Enable InFX Capture Switch" | "Enable OutFX Playback Switch" if control.values[0] != 0 =>
+                return "disable $name separately",
+            "Capture Switch" | "Master Playback Switch" | "Front Playback Switch" => {
+                for value in control.values {
+                    if value == 0 { return "$name muted" }
+                }
+            },
+            _ => {}
+        }
+        if step.level is .Some(level) {
+            if !level.scale.unknown.is_empty() { return "unknown measurement scale for $name" }
+            for db in level.before {
+                if db == -9999999 { return "$name muted" }
+                if db > 0 { return "$name above 0 dB" }
+                if name == "Master Playback Volume" && db == 0 { return "attenuate Master first" }
+            }
+        }
+    }
+    ""
+}
+
+pub fn measure(args: [str], card: Card, readonly: u64, endpoints: [Endpoint], controls: [Control], binding: ReviewFile)
+    -> str needs { std.sys.Random, std.os.Libc, FileOwner, Alsa, Mixer, Writer, Interrupt, Pcm, Receiver, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let usage = "usage: ae7 pcm measure line left|right CALIBRATION_FRAMES|uncalibrated idle|loaded [--period N --buffer N] [--apply]"
+    if args.len() < 4 || args[0] != "line" || (args[1] != "left" && args[1] != "right") ||
+       (args[3] != "idle" && args[3] != "loaded") { fail Error { message: usage } }
+    let channel: u64 = if args[1] == "left" { 0 } else { 1 }
+    let calibration: Option<u64> = .None
+    if args[2] != "uncalibrated" {
+        let offset = std.num.parse_u64(args[2]) ?? 4801
+        if offset > 4800 || "$offset" != args[2] { fail Error { message: usage } }
+        calibration = .Some(offset)
+    }
+    let sizes = timing(args[4..args.len()], usage)?
+    let plan = transfer_plan("duplex", "48000", "S16_LE", endpoints, sizes)?
+    let report = "Line In loopback only. Disconnect headphones and verify the attenuated cable and levels first.\n"
+    report.push("48000 Hz S16_LE stereo period=${plan.period} buffer=${plan.buffer} duration=1 s markers=3\n")
+    report.push("channel=${args[1]} peak=32/32768 window=0..4800 frames calibration=${args[2]} workload=${args[3]}\n")
+    for ep in plan.streams { report.push("${pcm_id(card, ep)} 48000 frames\n") }
+    report.push("Capture and compare both streams in memory, no recording. Processing bypass unverified.\n")
+    let steps = stream_guards(plan, controls)?
+    guard_once(controls, "Enable InFX Capture Switch", 1, mut steps)?
+    eq_guards(controls, mut steps)?
+    let review = prepare_review(readonly, card, move steps, report, false)?
+    if review.endpoints != endpoints.to_vec() { fail Error { message: "stale measurement endpoints" } }
+    let blocker = measurement_blocker(review.steps)?
+    if !blocker.is_empty() { review.description.push("Blocked: $blocker\n") }
+    let expected = constrain(binding, review, "")?
+    if !sizes.apply { return "Preview (no PCM open)\n${render_review(review)?}" }
+    if !blocker.is_empty() { fail Error { message: "measurement blocked: $blocker" } }
+    authorize(readonly, review, false, binding, expected)?
+    let signal = stimulus(channel)
+    let meter = prepare_meter(plan, 0, .None)
+    meter.marker_channel = .Some(channel)
+    meter.observed = Vec.with_capacity<i16>(48000)
+    report.push(run_streams(readonly, review, plan, 32, signal, mut meter)?)
+    // Analysis starts only after both streams and the writable control close.
+    report.push(delay_summary(signal, meter, channel, calibration)?)
+    report
+}

@@ -1,0 +1,22 @@
+Subject: [PATCH] ALSA: hda/ca0132: Cache the initial Wedge Angle in degrees
+
+Wedge Angle Capture Volume reports 10 on an AE-7 despite advertising
+a minimum of 20 and a maximum of 180. The initial cache entry stores
+the lookup index for 30 degrees. Reads return that entry directly.
+
+Initialize the cache to 30 degrees, consistent with voice_focus_ctl_put(),
+which stores the angle and only subtracts 20 for the DSP lookup.
+
+diff --git a/sound/hda/codecs/ca0132.c b/sound/hda/codecs/ca0132.c
+--- a/sound/hda/codecs/ca0132.c
++++ b/sound/hda/codecs/ca0132.c
+@@ -4432,7 +4432,7 @@ static void ca0132_init_tuning_defaults(struct hda_codec *codec)
+ 	struct ca0132_spec *spec = codec->spec;
+ 	int i;
+
+-	/* Wedge Angle defaults to 30.  10 below is 30 - 20.  20 is min. */
+-	spec->cur_ctl_vals[WEDGE_ANGLE - TUNING_CTL_START_NID] = 10;
++	/* Cache the angle in degrees, as in voice_focus_ctl_put(). */
++	spec->cur_ctl_vals[WEDGE_ANGLE - TUNING_CTL_START_NID] = 30;
+ 	/* SVM level defaults to 0.74. */
+ 	spec->cur_ctl_vals[SVM_LEVEL - TUNING_CTL_START_NID] = 74;

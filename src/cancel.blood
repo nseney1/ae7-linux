@@ -1,0 +1,54 @@
+namespace ae7
+
+// Linux x86-64 sigset_t has sixteen unsigned long words. Signal handling
+// belongs to the foreground CLI operation, never to read-only discovery.
+extern service Interrupt {
+    fn empty(@ptr mut mask: [u64]) -> i32 fails { std.os.Errno } = "sigemptyset"
+    fn add(@ptr mut mask: [u64], signal: i32) -> i32 fails { std.os.Errno } = "sigaddset"
+    fn block(how: i32, @ptr mask: [u64], @ptr mut prior: [u64]) -> i32 fails { std.os.Errno } = "sigprocmask"
+    fn create(fd: i32, @ptr mask: [u64], flags: i32) -> i32 fails { std.os.Errno } = "signalfd"
+    fn receive(fd: i32, mut bytes: [u8]) -> i64 fails { std.os.Errno } = "read"
+    fn close(fd: i32) -> i32 fails { std.os.Errno } = "close"
+}
+
+struct Cancellation { fd: i32, prior: Vec<u64> }
+
+fn cancellation() -> Cancellation needs { Interrupt } fails { Error } {
+    let mask = Vec.filled<u64>(16, 0)
+    let prior = Vec.filled<u64>(16, 0)
+    try {
+        let _ = Interrupt.empty(mut mask)?
+        for number in [1i32, 2, 15] { let _ = Interrupt.add(mut mask, number)? }
+        // SFD_CLOEXEC | SFD_NONBLOCK. Create before blocking so a creation
+        // failure cannot leave the process with a changed signal mask.
+        let fd = Interrupt.create(-1, mask, 526336)?
+        errdefer { let _ = try Interrupt.close(fd) }
+        let _ = Interrupt.block(0, mask, mut prior)?
+        Cancellation { fd, prior }
+    } catch {
+        std.os.Errno { code } => fail Error { message: "set up cancellation (errno $code)" }
+    }
+}
+
+fn check_cancel(fd: i32) needs { Interrupt } fails { Error } {
+    let record: [u8; 128] = [0; 128]
+    let count = Interrupt.receive(fd, mut record) catch {
+        std.os.Errno { code } => {
+            if code == 11 { return } // EAGAIN
+            fail Error { message: "read cancellation (errno $code)" }
+        }
+    }
+    if count != 128 { fail Error { message: "invalid signal event" } }
+    fail Error { message: "canceled by signal ${record[0]}" }
+}
+
+fn end_cancel(token: Cancellation) needs { Interrupt } fails { Error } {
+    let scratch = Vec.filled<u64>(16, 0)
+    let closed = try Interrupt.close(token.fd)
+    try {
+        let _ = Interrupt.block(2, token.prior, mut scratch)?
+        let _ = closed?
+    } catch {
+        std.os.Errno { code } => fail Error { message: "finish cancellation (errno $code)" }
+    }
+}

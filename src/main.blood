@@ -1,0 +1,208 @@
+namespace ae7
+
+pub struct Error { message: str }
+
+pub fn watch_ms(value: str) -> i32 fails { Error } {
+    let ms = std.num.parse_u64(value) ?? 0
+    if ms == 0 || ms > 60000 {
+        fail Error { message: "watch requires 1..60000 ms" }
+    }
+    ms.to_i32()
+}
+
+fn help() -> str {
+    let text = "usage: ae7 status [--levels] [--watch MS]    Read driver dB optionally and wait for at most one event (1..60000 ms)\n"
+    text.push("       ae7 --version\n")
+    text.push("       ae7 route TARGET [VALUE] [--accept-levels] [--restore] [--apply]\n")
+    text.push("       ae7 route set CONTROL VALUE [--restore] [--apply]\n")
+    text.push("       ae7 route channel GROUP INDEX RAW|on|off [--and TARGET ...] [--restore] [--apply]\n")
+    text.push("       Groups: master, front, surround, center, lfe, capture. Join requests with --and.\n")
+    text.push("       ae7 profile save-eq NEW_FILE\n       ae7 profile load-eq FILE [--restore] [--apply]\n")
+    text.push("       ae7 profile save-listening PURPOSE NEW_FILE | migrate-eq FILE PURPOSE NEW_FILE\n")
+    text.push("       ae7 profile load-listening FILE [--renderer none|card|external] [--restore] [--apply] (music, gaming, film, monitoring)\n")
+    text.push("       ae7 pcm probe PATH RATE S16_LE|S24_LE|S32_LE [--period N --buffer N] [--apply]\n")
+    text.push("       ae7 pcm optical ac3 stereo|5.1 FILE    Inspect continuous 48 kHz IEC 61937 bursts. No decoder qualified.\n")
+    text.push("       ae7 pcm reference direct|sb1521-3.5|sb1521-6.3 manual|auto [--rate RATE --format FORMAT | --material FILE RATE FORMAT FRAMES] [--apply]\n")
+    text.push("       ae7 pcm compare OUTLET PURPOSE none|card|external TRIAL [same source options as reference] [--apply]\n")
+    text.push("       TRIAL   dry, flat, band INDEX RAW, preset LABEL, filter OBSERVED TARGET, profile FILE\n")
+    text.push("               surround RAW, crystalizer RAW, dialog RAW, smart RAW SETTING, bass RAW CROSSOVER\n")
+    text.push("       ae7 pcm speaker stereo|5.1 FL|FR|RL|RR|FC|LFE [--bass front|rear|both RAW] [--hz HZ] [--rate RATE --format FORMAT] [--apply]\n")
+    text.push("       ae7 pcm record SOURCE NEW_FILE RATE S16_LE|S32_LE FRAMES [--period N --buffer N] [--apply]\n")
+    text.push("       ae7 pcm meter SOURCE RATE S16_LE|S32_LE FRAMES [--period N --buffer N] [--apply]\n")
+    text.push("       SOURCE  mic, line, sb1521-built-in, sb1521-3.5, sb1521-6.3, headset, monitor\n")
+    text.push("       ae7 pcm measure line left|right CALIBRATION_FRAMES|uncalibrated idle|loaded [--period N --buffer N] [--apply]\n")
+    text.push("       ae7 pcm play FILE RATE S16_LE|S24_IN32_LE|S32_LE FRAMES [--period N --buffer N] [--apply]\n")
+    text.push("       ae7 pcm test PATH [--rate RATE --format S16_LE|S32_LE] [--period N --buffer N] [--apply]\n       ae7 pcm test headphones [--peak 32|256|512] [--apply]\n\n")
+    text.push("Targets    speakers, headphones, 5.1, auto, mic, line, mute, unmute, capture-mute, capture-unmute\n")
+    text.push("With value volume, capture-volume (raw integer), source, gain, boost (exact label from status)\n")
+    text.push("PCM paths  stereo, 5.1, digital, input, monitor, duplex\n")
+    text.push("For digital tests add --receiver pcm after any rate/format, before sizes. Terminal confirmation only.\n")
+    text.push("PCM sizes  32..1024 frames per period, 2..8 whole periods per buffer. Defaults 128 and 512 frames.\n\n")
+    text.push("The headphones test temporarily selects Headphone for the card or SB1521 and restores the route.\n")
+    text.push("Saving creates a new file. Loading, routing and PCM commands preview by default.\n")
+    text.push("--apply requires confirmation. EOF and rejection cancel.\n")
+    text.push("File playback, recording, digital playback tests and optical bursts require a terminal.\n")
+    text.push("For other live requests end a preview with --save-review NEW_FILE, then use --expect FILE --apply\n")
+    text.push("on the same request. Only --expect accepts a piped confirmation with its fresh challenge.\n")
+    text.push("A confirmed request changes the mixer, configures a PCM device (probe), or plays test signals\n")
+    text.push("and/or measures capture levels (test), plays a file (play) or runs duplex loopback (measure).\n")
+    text.push("Stop playback and lower levels before switching. --accept-levels requires separate confirmation for gain or boost.\n")
+    text
+}
+
+fn parse_intent(args: [str]) -> Intent fails { Error } {
+    let usage = "usage: ae7 route TARGET [VALUE] [--and TARGET ...] [--apply]"
+    if args.len() == 1 {
+        return match args[0] {
+            "auto" => .Route(.Automatic),
+            "headphones" => .Route(.Headphones),
+            "speakers" => .Route(.Stereo),
+            "5.1" => .Route(.Surround),
+            "mic" => .Source(.Microphone),
+            "line" => .Source(.Line),
+            "mute" | "unmute" => .Switch { bus: .Master, channel: .None, enabled: args[0] == "unmute" },
+            "capture-mute" | "capture-unmute" =>
+                .Switch { bus: .Capture, channel: .None, enabled: args[0] == "capture-unmute" },
+            _ => fail Error { message: usage }
+        }
+    }
+    if args.len() == 3 && args[0] == "set" {
+        return .Effect { name: args[1].clone(), value: args[2].clone() }
+    }
+    if args.len() == 4 && args[0] == "channel" {
+        let bus: Bus = match args[1] {
+            "master" => .Master, "front" => .Front, "surround" => .Surround,
+            "center" => .Center, "lfe" => .Lfe, "capture" => .Capture,
+            _ => fail Error { message: "unknown channel group" }
+        }
+        let index = std.num.parse_u64(args[2]) ?? 128
+        if index >= 128 || "$index" != args[2] { fail Error { message: "invalid channel" } }
+        if args[3] == "on" || args[3] == "off" {
+            return .Switch { bus, channel: .Some(index), enabled: args[3] == "on" }
+        }
+        let raw = std.num.parse_i64(args[3]) catch { _ => fail Error { message: "invalid integer" } }
+        return .Level { bus, channel: .Some(index), raw }
+    }
+    if args.len() != 2 { fail Error { message: usage } }
+    match args[0] {
+        "gain" => .Gain(args[1].clone()),
+        "boost" => .Boost(args[1].clone()),
+        "volume" | "capture-volume" => {
+            let raw = std.num.parse_i64(args[1]) catch { _ => fail Error { message: "invalid integer" } }
+            let bus: Bus = if args[0] == "volume" { .Master } else { .Capture }
+            .Level { bus, channel: .None, raw }
+        },
+        "source" => match args[1] {
+            "Microphone" => .Source(.Microphone), "Line In" => .Source(.Line),
+            _ => fail Error { message: "AE-7 has no front microphone. Choose Microphone or Line In" }
+        },
+        _ => fail Error { message: usage }
+    }
+}
+
+fn parse_intents(args: [str]) -> Vec<Intent> fails { Error } {
+    let requests = Vec.new<Intent>()
+    let start: u64 = 0
+    for i in 0..=args.len() {
+        if i == args.len() || args[i] == "--and" {
+            if requests.len() == 64 { fail Error { message: "too many route requests" } }
+            requests.push(parse_intent(args[start..i])?)
+            start = i + 1
+        }
+    }
+    requests
+}
+
+fn run(input: [str]) -> str needs { std.sys.Random, std.os.Libc, FileOwner, Interrupt, std.sys.Stdio, std.sys.Fs, std.sys.Clock, Alsa, Mixer, Pcm, Writer, Receiver } fails { Error } {
+    let binding = ReviewFile {}
+    let args = input.to_vec()
+    let apply = !input.is_empty() && input[input.len() - 1] == "--apply"
+    let end = if apply { input.len() - 1 } else { input.len() }
+    if end >= 4 && (input[end - 2] == "--save-review" || input[end - 2] == "--expect") {
+        let expecting = input[end - 2] == "--expect"
+        if expecting != apply || input[end - 1].is_empty() || input[end - 1].starts_with("--") ||
+            (input[0] == "pcm" && input[1] == "play") ||
+            (input[0] != "route" && input[0] != "pcm" &&
+             !(input[0] == "profile" && (input[1] == "load-eq" || input[1] == "load-listening"))) {
+            fail Error { message: help() }
+        }
+        args = input[0..end - 2].to_vec()
+        for arg in args {
+            if arg == "--apply" || arg == "--save-review" || arg == "--expect" { fail Error { message: help() } }
+        }
+        binding = ReviewFile { path: input[end - 1].clone(), request: args.clone(), expect: expecting }
+        if apply { args.push("--apply") }
+    }
+    if args.len() == 1 && args[0] == "--help" { return help() }
+    if args.len() == 1 && args[0] == "--version" { return release_version() }
+    if args.is_empty() { fail Error { message: help() } }
+    let ms: i32 = 0
+    let levels = false
+    match args[0] {
+        "status" => {
+            let i: u64 = 1
+            while i < args.len() {
+                if args[i] == "--levels" && !levels {
+                    levels = true
+                } else if args[i] == "--watch" && ms == 0 && i + 1 < args.len() {
+                    i = i + 1
+                    ms = watch_ms(args[i])?
+                } else { fail Error { message: help() } }
+                i = i + 1
+            }
+        },
+        "route" if args.len() >= 2 => {},
+        "profile" if args.len() >= 2 => {},
+        "pcm" if args.len() >= 2 && (args[1] == "test" || args[1] == "probe" || args[1] == "play" || args[1] == "measure" || args[1] == "reference" || args[1] == "compare" || args[1] == "record" || args[1] == "meter" || args[1] == "speaker" || args[1] == "optical") => {},
+        _ => fail Error { message: help() }
+    }
+    let card = discover()?
+    let ctl = open_card(card, false)?
+    defer check(Alsa.close(ctl), "close control")?
+    match args[0] {
+        "status" => status(card, ctl, ms, levels)?,
+        "route" => route(args[1..args.len()], card, ctl, inventory(ctl)?, binding)?,
+        "profile" => profile(args[1..args.len()], card, ctl, inventory(ctl)?, binding)?,
+        _ => {
+            let paths = endpoints(ctl, card)?
+            if args[1] == "optical" {
+                optical(args[2..args.len()], card, ctl, paths, inventory(ctl)?, binding)?
+            } else if args[1] == "speaker" {
+                speaker(args[2..args.len()], card, ctl, paths, inventory(ctl)?, binding)?
+            } else if args[1] == "record" || args[1] == "meter" {
+                recording(args[2..args.len()], args[1] == "record", card, ctl, paths, inventory(ctl)?, binding)?
+            } else if args[1] == "reference" || args[1] == "compare" {
+                reference(args[2..args.len()], args[1] == "compare", card, ctl, paths, inventory(ctl)?, binding)?
+            } else if args[1] == "measure" {
+                measure(args[2..args.len()], card, ctl, paths, inventory(ctl)?, binding)?
+            } else if args[1] == "test" || args[1] == "play" {
+                if args[1] == "test" && args.len() > 2 && args[2] == "headphones" {
+                    headphone_test(args[2..args.len()], card, ctl, paths, inventory(ctl)?, binding)?
+                } else {
+                    audio_test(args[2..args.len()], args[1] == "play", card, ctl, paths, inventory(ctl)?, binding)?
+                }
+            } else {
+                probe(args[2..args.len()], card, paths, inventory(ctl)?, binding)?
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, FileOwner, Interrupt, Alsa, Mixer, Pcm, Writer, OpticalAdapter } {
+        try {
+            let output = run(std.os.args())?
+            std.sys.Stdio.write_out(output)?
+            0
+        } catch {
+            Error { message } => {
+                std.sys.Stdio.eprintln("ae7: $message")
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("ae7: output failed")
+                1
+            },
+        }
+    }
+}

@@ -1,0 +1,167 @@
+namespace ae7
+
+// One second at 48 kHz. Three copies of a 511-frame maximum length
+// sequence separated by silence, on exactly one reviewed channel.
+fn stimulus(channel: u64) -> Program {
+    let signal = Program { frames: 48000, peak: 32, source_format: "S16_LE",
+                           narrow: Vec.filled<i16>(96000, 0) }
+    for base in [4800u64, 16800, 28800] {
+        let state: u64 = 511
+        for i in 0..511 {
+            let sample: i16 = if (state & 1) == 1 { 32 } else { -32 }
+            signal.narrow[(base + i) * 2 + channel] = sample
+            let bit = ((state & 1) + ((state / 16) & 1)) & 1
+            state = state / 2 + bit * 256
+        }
+    }
+    signal
+}
+
+// Each consecutive window reuses 510 of its 511 power terms. Change
+// the sum by the leaving and entering squares. All operations before
+// normalization are exact integers, including the full-scale negative.
+priv fn sample_energy(value: i16) -> i64 {
+    let v = value.to_i64()
+    v * v
+}
+
+priv fn marker_score(dot: i64, energy: i64, count: u64) -> f64 {
+    if energy == 0 { return 0.0 }
+    dot.to_f64() / (energy.to_f64() * count.to_f64() * 1024.0).sqrt()
+}
+
+// All taps are checked at extraction. The absolute sum is at most
+// 511 * 32 * 32768 = 535822336, so neither adjacent products nor any
+// partial sum can wrap. Use Blood's portable vectors with the generic
+// CPU target. Each block contains eight taps.
+priv fn block_dot(pattern: [i16], captured: [i16], first: u64, end: u64) -> i64 {
+    let lanes = std.simd.i32x4.splat(0)
+    for block in first..end {
+        let taps = std.simd.i16x8.load_slice(pattern, block * 8)
+        let data = std.simd.i16x8.load_slice(captured, block * 8)
+        lanes = std.simd.i32x4.wrapping_add(lanes, std.simd.i16x8.madd(taps, data))
+    }
+    std.simd.i32x4.reduce_add(lanes).to_i64()
+}
+
+// Bound the remaining dot before computing it. For prefix p and tail t,
+// t² <= 255 * 32² * tail_energy by Cauchy-Schwarz. Applying it again,
+// (p+t)² <= (8/7) * (7*p² + t²). The strict comparison below therefore
+// skips only absolute scores < sqrt(5/14) < 0.60. Such scores cannot
+// affect ambiguity, the 0.80 acceptance test or a reported peak.
+// Both sides fit i64 even with -32768 at every position.
+priv fn candidate_dot(pattern: [i16], window: [i16], energy: i64, tail_energy: i64) -> i64 {
+    if energy == 0 { return 0 }
+    let prefix = block_dot(pattern, window, 0, 32)
+    if 7 * prefix * prefix + 1024 * 255 * tail_energy < 320 * 511 * energy { return 0 }
+    let dot = prefix + block_dot(pattern, window, 32, 63)
+    for i in 504..511 { dot = dot + pattern[i].to_i64() * window[i].to_i64() }
+    dot
+}
+
+@derive(Copy)
+struct Peak { lag: u64, score: f64 }
+
+fn estimate_marker(expected: [i16], observed: [i16], origin: u64, start: u64, channel: u64)
+    -> Peak fails { Error } {
+    let pattern = [0i16; 511]
+    let window = origin + start
+    let captured = observed[window..(window + 4800 + 511)]
+    let energy: i64 = 0
+    let tail_energy: i64 = 0
+    for i in 0..511 {
+        pattern[i] = expected[(origin + i) * 2 + channel]
+        if pattern[i] != -32 && pattern[i] != 32 { fail Error { message: "invalid measurement stimulus" } }
+        let power = sample_energy(captured[i])
+        energy = energy + power
+        if i >= 256 { tail_energy = tail_energy + power }
+    }
+    let best = Peak { lag: 0, score: 0.0 }
+    let second: f64 = 0.0
+    for lag in 0..=4800 {
+        if lag > 0 {
+            let entering = sample_energy(captured[lag + 510])
+            energy = energy - sample_energy(captured[lag - 1]) + entering
+            tail_energy = tail_energy - sample_energy(captured[lag + 255]) + entering
+        }
+        let dot = candidate_dot(pattern, captured[lag..(lag + 511)], energy, tail_energy)
+        if dot == 0 { continue }
+        let score = marker_score(dot, energy, 511)
+        if score.abs() > best.score.abs() {
+            second = best.score.abs()
+            best = Peak { lag, score }
+        } else if score.abs() > second { second = score.abs() }
+    }
+    if second >= 0.60 { fail Error { message: "ambiguous marker response" } }
+    if best.score < -0.80 { fail Error { message: "inverted marker response" } }
+    if best.score < 0.80 { fail Error { message: "weak or missing marker" } }
+    // A high global score can hide a local gap. Require continuity in
+    // eight non-overlapping subsections and check for shorter silent runs.
+    let silent: u64 = 0
+    for n in 0..8 {
+        let first = n * 511 / 8
+        let end = (n + 1) * 511 / 8
+        let dot: i64 = 0
+        let power: i64 = 0
+        for i in first..end {
+            let v = captured[best.lag + i]
+            dot = dot + pattern[i].to_i64() * v.to_i64()
+            power = power + sample_energy(v)
+            if v == 0 {
+                silent = silent + 1
+                if silent >= 16 { fail Error { message: "marker discontinuity" } }
+            } else { silent = 0 }
+        }
+        if marker_score(dot, power, end - first) < 0.60 {
+            fail Error { message: "marker discontinuity" }
+        }
+    }
+    best
+}
+
+// Bound the start in capture frames around the first accepted playback
+// write. Recompute it on EAGAIN. This is not a hardware timestamp.
+fn capture_position(input: Flow, plan: ProbePlan) -> u64 needs { Pcm } fails { Error } {
+    if input.done { fail Error { message: "capture start unavailable" } }
+    let queued = Pcm.available(input.handle)
+    if queued == -32 { fail Error { message: "capture XRUN at start XRUNs=1" } }
+    if queued < 0 || queued > plan.buffer.to_i64() || input.frames + queued.to_u64() > plan.buffer {
+        fail Error { message: "unreliable capture start ($queued queued)" }
+    }
+    input.frames + queued.to_u64()
+}
+
+fn delay_summary(signal: Program, meter: Meter, channel: u64, calibration: Option<u64>) -> str fails { Error } {
+    if signal.narrow.len() != 96000 || meter.observed.len() != 48000 || channel > 1 ||
+       meter.marker_channel != .Some(channel) ||
+       meter.start > 8192 || meter.end < meter.start || meter.end - meter.start > 16 {
+        fail Error { message: "incomplete measurement or uncertain capture start" }
+    }
+    if meter.rails[0] != 0 || meter.rails[1] != 0 { fail Error { message: "capture clipping" } }
+    let lags = Vec.new<u64>()
+    let confidence: f64 = 1.0
+    for origin in [4800u64, 16800, 28800] {
+        let peak = estimate_marker(signal.narrow, meter.observed, origin, meter.start, channel)?
+        lags.push(peak.lag)
+        if peak.score < confidence { confidence = peak.score }
+    }
+    let report = "capture start=[${meter.start},${meter.end}] frames relative to first accepted write\n"
+    report.push("raw frames=${lags[0]},${lags[1]},${lags[2]}")
+    lags.sort_by { a, b => a.cmp(b) }
+    let spread = lags[2] - lags[0]
+    if spread > 1 { fail Error { message: "clock drift or inconsistent delay" } }
+    let median = lags[1]
+    let span = meter.end - meter.start
+    report.push(" median=$median spread=$spread raw us=${(median * 1000000 + 24000) / 48000}\n")
+    if calibration is .Some(offset) {
+        if offset + span > lags[0] { fail Error { message: "calibration exceeds observed minimum" } }
+        let adjusted = median - offset
+        report.push("adjusted range=${lags[0] - span - offset}..${lags[2] - offset} frames\n")
+        report.push("operator calibration=$offset frames adjusted frames=$adjusted adjusted us=${(adjusted * 1000000 + 24000) / 48000}\n")
+    } else {
+        report.push("uncalibrated adjusted=unavailable\n")
+    }
+    report.push("minimum correlation=${(confidence * 1000.0).to_u64()}/1000 XRUNs=0\n")
+    report.push("start uncertainty=$span frames, resolution=1 frame. External timing uncertainty unmeasured.\n")
+    report
+}

@@ -1,0 +1,269 @@
+namespace ae7
+
+// Linux x86-64 ABI. snd_pcm_uframes_t is unsigned long, snd_pcm_sframes_t is long.
+pub extern service Pcm {
+    fn open(mut handle: u64, name: std.ffi.CStr, stream: i32, mode: i32, conf: u64) -> i32 = "snd_pcm_open_lconf"
+    fn close(handle: u64) -> i32 = "snd_pcm_close"
+    fn kind(handle: u64) -> i32 = "snd_pcm_type"
+    fn info(handle: u64, info: u64) -> i32 = "snd_pcm_info"
+    fn alloc_params(mut params: u64) -> i32 = "snd_pcm_hw_params_malloc"
+    fn free_params(params: u64) = "snd_pcm_hw_params_free"
+    fn any(handle: u64, params: u64) -> i32 = "snd_pcm_hw_params_any"
+    fn format_value(name: std.ffi.CStr) -> i32 = "snd_pcm_format_value"
+    fn access(handle: u64, params: u64, access: i32) -> i32 = "snd_pcm_hw_params_set_access"
+    fn format(handle: u64, params: u64, format: i32) -> i32 = "snd_pcm_hw_params_set_format"
+    fn channels(handle: u64, params: u64, channels: u32) -> i32 = "snd_pcm_hw_params_set_channels"
+    fn rate(handle: u64, params: u64, rate: u32, dir: i32) -> i32 = "snd_pcm_hw_params_set_rate"
+    fn set_period(handle: u64, params: u64, frames: u64, dir: i32) -> i32 = "snd_pcm_hw_params_set_period_size"
+    fn set_buffer(handle: u64, params: u64, frames: u64) -> i32 = "snd_pcm_hw_params_set_buffer_size"
+    fn apply(handle: u64, params: u64) -> i32 = "snd_pcm_hw_params"
+    fn current(handle: u64, params: u64) -> i32 = "snd_pcm_hw_params_current"
+    fn get_format(params: u64, mut format: i32) -> i32 = "snd_pcm_hw_params_get_format"
+    fn get_channels(params: u64, mut channels: u32) -> i32 = "snd_pcm_hw_params_get_channels"
+    fn get_rate(params: u64, mut rate: u32, mut dir: i32) -> i32 = "snd_pcm_hw_params_get_rate"
+    fn period(params: u64, mut frames: u64, mut dir: i32) -> i32 = "snd_pcm_hw_params_get_period_size"
+    fn buffer(params: u64, mut frames: u64) -> i32 = "snd_pcm_hw_params_get_buffer_size"
+    fn width(format: i32) -> i32 = "snd_pcm_format_width"
+    fn storage(format: i32) -> i32 = "snd_pcm_format_physical_width"
+    fn get_access(params: u64, mut access: i32) -> i32 = "snd_pcm_hw_params_get_access"
+    fn get_subformat(params: u64, mut subformat: i32) -> i32 = "snd_pcm_hw_params_get_subformat"
+    fn bits(params: u64) -> i32 = "snd_pcm_hw_params_get_sbits"
+
+    fn descriptor_count(handle: u64) -> i32 = "snd_pcm_poll_descriptors_count"
+    fn descriptors(handle: u64, @ptr mut fds: [PollFd], count: u32) -> i32 = "snd_pcm_poll_descriptors"
+    fn decode_events(handle: u64, @ptr mut fds: [PollFd], count: u32, mut mask: u16) -> i32 = "snd_pcm_poll_descriptors_revents"
+    fn wait(@ptr mut fds: [PollFd], count: u64, timeout: i32) -> i32 fails { std.os.Errno } = "poll"
+    fn wait_precise(@ptr mut fds: [PollFd], count: u64, timeout: std.os.Timespec, @ptr mask: Option<[u64]>)
+        -> i32 fails { std.os.Errno } = "ppoll"
+
+    // Only reviewed transfers exchange samples. Sizes are in frames.
+    fn available(handle: u64) -> i64 = "snd_pcm_avail"
+    fn prepare(handle: u64) -> i32 = "snd_pcm_prepare"
+    fn start(handle: u64) -> i32 = "snd_pcm_start"
+    fn state(handle: u64) -> i32 = "snd_pcm_state"
+    fn drop(handle: u64) -> i32 = "snd_pcm_drop"
+    fn drain(handle: u64) -> i32 = "snd_pcm_drain"
+    fn write(handle: u64, @ptr samples: [i16], frames: u64) -> i64 = "snd_pcm_writei"
+    fn write32(handle: u64, @ptr samples: [i32], frames: u64) -> i64 = "snd_pcm_writei"
+    fn write_carrier(handle: u64, @ptr bytes: [u8], frames: u64) -> i64 = "snd_pcm_writei"
+    fn read(handle: u64, @ptr mut bytes: [u8], frames: u64) -> i64 = "snd_pcm_readi"
+}
+
+priv struct ProbePlan {
+    rate: u32
+    channels: u32
+    format: i32
+    label: str
+    tone: Option<SlotTone> = .None
+    streams: Vec<Endpoint>
+    period: u64
+    buffer: u64
+}
+
+@derive(Copy)
+priv struct Timing {
+    period: u64 = 128
+    buffer: u64 = 512
+    apply: bool = false
+}
+
+// Exact frames. Bound memory and require whole periods in the hardware buffer.
+priv fn timing(options: [str], usage: str) -> Timing fails { Error } {
+    let apply = !options.is_empty() && options[options.len() - 1] == "--apply"
+    let end = if apply { options.len() - 1 } else { options.len() }
+    if end == 0 { return Timing { apply } }
+    if end != 4 || options[0] != "--period" || options[2] != "--buffer" {
+        fail Error { message: usage.clone() }
+    }
+    let period = std.num.parse_u64(options[1]) ?? 0
+    let buffer = std.num.parse_u64(options[3]) ?? 0
+    if period < 32 || period > 1024 || "$period" != options[1] || "$buffer" != options[3]
+        || buffer < 2 * period || buffer > 8 * period || buffer % period != 0 {
+        fail Error { message: "invalid PCM period or buffer. Use 32..1024 frames per period and 2..8 whole periods per buffer" }
+    }
+    Timing { period, buffer, apply }
+}
+
+priv fn select_stream(endpoints: [Endpoint], name: str, capture: bool) -> Endpoint fails { Error } {
+    let direction = if capture { "capture" } else { "playback" }
+    let found: Option<Endpoint> = .None
+    for ep in endpoints {
+        if ep.name == name && ep.capture == capture {
+            if found.is_some() { fail Error { message: "ambiguous $name $direction endpoint" } }
+            found = .Some(ep.clone())
+        }
+    }
+    let .Some(result) = move found else { fail Error { message: "missing $name $direction endpoint" } }
+    // The current CA0132 channel-map controls address one substream.
+    // Keep unexpected topologies visible in status but never guess a map.
+    if result.total != 1 || result.available > result.total {
+        fail Error { message: "invalid $name $direction subdevices: available=${result.available}/${result.total}" }
+    }
+    result
+}
+
+priv fn pcm_plan(args: [str], endpoints: [Endpoint], sizes: Timing) -> ProbePlan needs { Pcm } fails { Error } {
+    let rate = std.num.parse_u64(args[1]) ?? 0
+    if rate == 0 || rate > 4294967295 || "$rate" != args[1] {
+        fail Error { message: "invalid PCM rate" }
+    }
+    let format = match args[2] {
+        "S16_LE" => Pcm.format_value(c"S16_LE"),
+        "S24_LE" => Pcm.format_value(c"S24_LE"),
+        "S32_LE" => Pcm.format_value(c"S32_LE"),
+        _ => fail Error { message: "invalid PCM format" },
+    }
+    let streams = Vec.new<Endpoint>()
+    match args[0] {
+        "stereo" | "5.1" | "duplex" => {
+            streams.push(select_stream(endpoints, "CA0132 Analog", false)?)
+            if args[0] == "duplex" { streams.push(select_stream(endpoints, "CA0132 Analog", true)?) }
+        },
+        "digital" => streams.push(select_stream(endpoints, "CA0132 Digital", false)?),
+        "input" => streams.push(select_stream(endpoints, "CA0132 Analog", true)?),
+        "monitor" => streams.push(select_stream(endpoints, "CA0132 What U Hear", true)?),
+        _ => fail Error { message: "invalid PCM target" },
+    }
+    ProbePlan {
+        rate: rate.to_u32(), channels: if args[0] == "5.1" { 6 } else { 2 },
+        format, label: args[2].clone(), streams,
+        period: sizes.period, buffer: sizes.buffer,
+    }
+}
+
+priv fn validate_pcm(handle: u64, card: Card, ep: Endpoint, stream: i32) needs { Alsa, Pcm } fails { Error } {
+    if Pcm.kind(handle) != 0 { fail Error { message: "expected hardware PCM" } }
+    let info: u64 = 0
+    check(Alsa.new_pcm(mut info), "allocate PCM identity")?
+    defer Alsa.free_pcm(info)
+    check(Pcm.info(handle, info), "read PCM identity")?
+    if Alsa.pcm_card(info) != card.index || Alsa.pcm_device(info) != ep.device.to_u32()
+        || Alsa.pcm_stream(info) != stream || decode(Alsa.pcm_name(info))? != ep.name {
+        fail Error { message: "PCM endpoint changed" }
+    }
+    if Alsa.pcm_subdevice(info) != 0 || Alsa.total(info) != ep.total {
+        fail Error { message: "PCM subdevice changed" }
+    }
+}
+
+priv fn negotiate(handle: u64, plan: ProbePlan, ctl: u64, ep: Endpoint) -> Layout needs { Alsa, Pcm, Mixer } fails { Error } {
+    let p: u64 = 0
+    check(Pcm.alloc_params(mut p), "allocate PCM parameters")?
+    defer Pcm.free_params(p)
+    check(Pcm.any(handle, p), "query PCM parameters")?
+    check(Pcm.access(handle, p, 3), "set PCM interleaved access")? // SND_PCM_ACCESS_RW_INTERLEAVED
+    check(Pcm.format(handle, p, plan.format), "set PCM format")?
+    check(Pcm.channels(handle, p, plan.channels), "set PCM channels")?
+    check(Pcm.rate(handle, p, plan.rate, 0), "set PCM rate")?
+    // Never let the ALSA chooser request the largest possible DMA buffer.
+    check(Pcm.set_period(handle, p, plan.period, 0), "set PCM period")?
+    check(Pcm.set_buffer(handle, p, plan.buffer), "set PCM buffer")?
+    check(Pcm.apply(handle, p), "apply PCM parameters")?
+    check(Pcm.current(handle, p), "read PCM parameters")?
+    let format: i32 = 0
+    let channels: u32 = 0
+    let rate: u32 = 0
+    let dir: i32 = 0
+    check(Pcm.get_format(p, mut format), "read PCM format")?
+    check(Pcm.get_channels(p, mut channels), "read PCM channels")?
+    check(Pcm.get_rate(p, mut rate, mut dir), "read PCM rate")?
+    if format != plan.format || channels != plan.channels || rate != plan.rate || dir != 0 {
+        fail Error { message: "PCM parameter readback mismatch" }
+    }
+    let period: u64 = 0
+    let buffer: u64 = 0
+    check(Pcm.period(p, mut period, mut dir), "read PCM period")?
+    check(Pcm.buffer(p, mut buffer), "read PCM buffer")?
+    if period != plan.period || dir != 0 || buffer != plan.buffer {
+        fail Error { message: "PCM period or buffer readback mismatch" }
+    }
+    read_layout(p, plan, ctl, ep)?
+}
+
+priv fn open_pcm(card: Card, ep: Endpoint) -> u64 needs { Alsa, Pcm, std.sys.Fs } fails { Error } {
+    let stream: i32 = if ep.capture { 1 } else { 0 }
+    let conf: u64 = 0
+    let text = std.bytes.of_str("pcm.ae7 { type hw card ${card.index} device ${ep.device} }")
+    check(Alsa.parse(mut conf, text, text.len()), "create hardware PCM config")?
+    defer discard_config(conf)
+    recheck(card)?
+    let handle: u64 = 0
+    let rc = Pcm.open(mut handle, c"ae7", stream, 1, conf) // SND_PCM_NONBLOCK
+    let id = pcm_id(card, ep)
+    if rc == -16 { fail Error { message: "$id busy (EBUSY, -16)" } }
+    check(rc, "open $id")?
+    try {
+        recheck(card)?
+        validate_pcm(handle, card, ep, stream)?
+    } catch {
+        Error { message } => fail Error { message: "$message${pcm_close_detail(handle, id)}" }
+    }
+    handle
+}
+
+fn pcm_close_detail(handle: u64, id: str) -> str needs { Pcm, Alsa } {
+    check(Pcm.close(handle), "close PCM $id") catch {
+        Error { message } => return "\n$message"
+    }
+    ""
+}
+
+// Keep playback configured until the capture part of a duplex probe completes.
+priv fn probe_stream(card: Card, plan: ProbePlan, i: u64, ctl: u64, guards: [Change], cancel: i32) -> str
+    needs { Alsa, Mixer, Interrupt, Pcm, std.sys.Fs } fails { Error } {
+    let ep = plan.streams[i]
+    let id = pcm_id(card, ep)
+    check_cancel(cancel)?
+    validate_card(ctl, card)?
+    if !ep.capture { check_mirror(ctl, guards)? }
+    let handle = open_pcm(card, ep)?
+    let configured = try {
+        check_cancel(cancel)?
+        let layout = negotiate(handle, plan, ctl, ep)?
+        check_cancel(cancel)?
+        validate_card(ctl, card)?
+        validate_pcm(handle, card, ep, if ep.capture { 1 } else { 0 })?
+        let report = "$id ${actual_layout(plan, layout)}\n"
+        if i + 1 < plan.streams.len() { report.push(probe_stream(card, plan, i + 1, ctl, guards, cancel)?) }
+        report
+    }
+    let close = pcm_close_detail(handle, id)
+    if configured is .Err(e) { fail Error { message: "${e.message}$close" } }
+    if !close.is_empty() { fail Error { message: close } }
+    configured?
+}
+
+priv fn pcm_id(card: Card, ep: Endpoint) -> str {
+    let direction = if ep.capture { "capture" } else { "playback" }
+    "$direction hw:${card.index},${ep.device} ${ep.name}"
+}
+
+pub fn probe(args: [str], card: Card, paths: [Endpoint], controls: [Control], binding: ReviewFile) -> str needs { std.sys.Random, std.os.Libc, FileOwner, Pcm, Alsa, Mixer, Interrupt, std.sys.Fs, std.sys.Stdio } fails { Error } {
+    let usage = "usage: ae7 pcm probe stereo|5.1|digital|input|monitor|duplex RATE S16_LE|S24_LE|S32_LE [--period N --buffer N] [--apply]"
+    if args.len() < 3 { fail Error { message: usage } }
+    let sizes = timing(args[3..args.len()], usage)?
+    let plan = pcm_plan(args[0..3], paths, sizes)?
+    let report = "Configure and close only (no sample transfer)\n"
+    for ep in plan.streams {
+        report.push("requested ${pcm_id(card, ep)} ${plan.rate} Hz ${plan.label} ${plan.channels} channels access=RW_INTERLEAVED period=${plan.period} buffer=${plan.buffer} available=${ep.available}/${ep.total}\n")
+    }
+    let steps = Vec.new<Change>()
+    for ep in plan.streams {
+        if !ep.capture { guard_mirror(controls, mut steps)? }
+    }
+    let review = Review { card: card.clone(), endpoints: paths.to_vec(), steps,
+                          description: report.clone(), temporary: false }
+    let expected = constrain(binding, review, "")?
+    let details = render_review(review)?
+    if !sizes.apply { return "Preview (no PCM open)\n$details" }
+    confirm(details, "APPLY", binding)?
+    if binding.expect { compare_review(binding.path, expected)? }
+    let ctl = open_card(card, false)?
+    defer check(Alsa.close(ctl), "close probe control")?
+    if endpoints(ctl, card)? != paths.to_vec() { fail Error { message: "stale probe endpoint inventory" } }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let result = probe_stream(card, plan, 0, ctl, review.steps, token.fd)?
+    if !review.steps.is_empty() { check_mirror(ctl, review.steps)? }
+    "Configured and closed (no audio transferred)\n$result"
+}

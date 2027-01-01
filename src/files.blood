@@ -1,0 +1,57 @@
+namespace ae7
+
+extern service FileOwner {
+    fn uid() -> u32 = "getuid"
+}
+
+fn verify_private(file: std.os.Fd, kind: str)
+    needs { std.os.Libc, FileOwner } fails { Error } {
+    let st = std.sys.CStat { words: [0; 18] }
+    let _ = std.os.Libc.fstat(file.borrow().raw_fd(), mut st) catch {
+        std.os.Errno { code } => fail Error { message: "inspect $kind (errno $code)" }
+    }
+    let mode = std.sys.stat_mode(st)
+    if (mode & 0xf000) != 0x8000 || (mode & 0o7177) != 0 ||
+        std.sys.stat_uid(st) != FileOwner.uid() || std.sys.stat_nlink(st) != 1 {
+        fail Error { message: "expected new private $kind owned by invoking user" }
+    }
+}
+
+// The high-level CreateNew operation requests 0644. Use the standard
+// descriptor owner with an explicit creation mode. Never reopen or chmod.
+fn save_private(path: str, data: [u8], kind: str)
+    needs { std.sys.Fs, std.os.Libc, FileOwner } fails { Error } {
+    let flags = std.os.O_CREAT | std.os.O_EXCL | std.os.O_WRONLY | 0x20000 // Linux O_NOFOLLOW
+    let file = std.os.open(path, flags, 0o600) catch {
+        std.os.Errno { code } => fail Error { message: "cannot create $kind ${std.json.encode(path)} (errno $code)" }
+    }
+    let _ = write_private(move file, data, kind)?
+}
+
+// Retain both the original error and the close result. Never unlink by
+// name on failure. Another process can replace the directory entry.
+fn write_private(move file: std.os.Fd, data: [u8], kind: str) -> std.sys.Stat
+    needs { std.sys.Fs, std.os.Libc, FileOwner } fails { Error } {
+    let saved = try {
+        verify_private(file, kind)?
+        std.sys.Fs.write_all(file, data) catch {
+            std.sys.IoError { kind: reason, .. } => fail Error { message: "write $reason" }
+        }
+        std.sys.Fs.sync(file, .Stable) catch {
+            std.sys.IoError { kind: reason, .. } => fail Error { message: "sync $reason" }
+        }
+        verify_private(file, kind)?
+        let st = std.sys.Fs.stat_fd(file) catch {
+            std.sys.IoError { kind: reason, .. } => fail Error { message: "inspect $reason" }
+        }
+        if st.len != data.len() { fail Error { message: "unexpected size" } }
+        st
+    }
+    let detail = ""
+    if saved is .Err(e) { detail.push(" ${e.message}") }
+    std.sys.Fs.close(move file) catch {
+        std.sys.IoError { kind: reason, .. } => detail.push(" close $reason")
+    }
+    if !detail.is_empty() { fail Error { message: "incomplete $kind:$detail" } }
+    saved?
+}

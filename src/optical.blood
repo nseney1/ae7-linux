@@ -1,0 +1,160 @@
+namespace ae7
+
+@derive(Copy, Eq)
+pub enum Decoder { Unconfirmed, Stereo, Surround }
+
+pub service Receiver {
+    fn state() -> Decoder
+}
+
+// The shared HDA PCM can duplicate analog audio to an unconfirmed
+// receiver. A digital open can also displace an existing mirror.
+fn guard_mirror(controls: [Control], mut steps: Vec<Change>) fails { Error } {
+    let name = "IEC958 Default PCM Playback Switch"
+    if selected(controls, name, 1)?.values[0] != 0 {
+        fail Error { message: "IEC958 mirroring active" }
+    }
+    guard_once(controls, name, 1, mut steps)?
+}
+
+// Validate the observed mirror immediately before reservation. Transfer
+// plans also lock and compare the guard after configuration. Probes never lock.
+fn check_mirror(ctl: u64, steps: [Change]) needs { Alsa, Mixer } fails { Error } {
+    let key = mixer_key("IEC958 Default PCM Playback Switch")
+    for step in steps {
+        if step.before.key != key { continue }
+        if step.before != step.after || step.before.values[0] != 0 { break }
+        verify(ctl, step.before, "mirror guard", .Observe)?
+        return
+    }
+    fail Error { message: "missing independent playback guard" }
+}
+
+fn optical_steps(controls: [Control], encoded: bool) -> Vec<Change> fails { Error } {
+    let steps = Vec.new<Change>()
+    guard_mirror(controls, mut steps)?
+    guard_once(controls, "IEC958 Playback Con Mask", 5, mut steps)?
+    guard_once(controls, "IEC958 Playback Default", 5, mut steps)?
+    let flags = steps[2].before.values[0]
+    if (flags & 1) != 0 { fail Error { message: "IEC958 consumer mode required" } }
+    if (flags & 2) != 0 { fail Error { message: "IEC958 already in non-audio mode" } }
+    if (flags & 56) != 0 { fail Error { message: "IEC958 pre-emphasis unsupported" } }
+    if (flags & 192) != 0 { fail Error { message: "unsupported IEC958 consumer mode" } }
+    if encoded {
+        if selected(controls, "IEC958 Playback Switch", 1)?.values[0] != 0 {
+            fail Error { message: "start with IEC958 playback off" }
+        }
+        if (steps[1].before.values[0] & 2) == 0 {
+            fail Error { message: "IEC958 non-audio bit unavailable" }
+        }
+        // HDA's consumer mask may lack the sample frequency field. In
+        // that case leave the zero cache alone and require exact hardware
+        // parameters. Reject a conflicting explicit frequency.
+        let fs = steps[2].before.values[3] & 15
+        if fs != 2 && !(fs == 0 && (steps[1].before.values[3] & 15) == 0) {
+            fail Error { message: "IEC958 frequency conflict" }
+        }
+        steps[2].after.values[0] = flags | 2
+        steps[2].mask[0] = true
+        steps[2].after.channel_status = iec_status(iec_bytes(steps[2].after)?)
+    }
+    include(controls, "IEC958 Playback Switch", 1, .Some("on"), .None, mut steps)?
+    steps
+}
+
+// A saved review cannot attest to a receiver's present mode or level.
+fn confirm_receiver(ctl: u64, review: Review, phrase: str)
+    needs { std.sys.Stdio, std.sys.Random, std.sys.Fs, Alsa, Mixer } fails { Error } {
+    confirm(render_review(review)?, phrase, ReviewFile {})?
+    verify_review(ctl, review) catch {
+        Error { message } => fail Error { message: "stale review: $message" }
+    }
+}
+
+fn require_decoder(wanted: Decoder) needs { Receiver } fails { Error } {
+    if wanted == .Unconfirmed || Receiver.state() != wanted {
+        fail Error { message: "AC-3 decoder lock lost or mode changed" }
+    }
+}
+
+pub fn optical(args: [str], card: Card, ctl: u64, paths: [Endpoint], controls: [Control], binding: ReviewFile)
+    -> str needs { Alsa, Mixer, Writer, Pcm, Receiver, Interrupt, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let usage = "usage: ae7 pcm optical ac3 stereo|5.1 FILE [--period N --buffer N]"
+    if args.len() < 3 || args[0] != "ac3" { fail Error { message: usage } }
+    let decoder: Decoder = match args[1] {
+        "stereo" => .Stereo, "5.1" => .Surround,
+        _ => fail Error { message: usage }
+    }
+    if !binding.path.is_empty() {
+        fail Error { message: "optical tests require current terminal confirmation" }
+    }
+    let acknowledged = args.len() >= 5 && args[3] == "--receiver" && args[4] == "ac3"
+    let offset: u64 = if acknowledged { 5 } else { 3 }
+    let sizes = timing(args[offset..args.len()], usage)?
+    let plan = pcm_plan(["digital", "48000", "S16_LE"], paths, sizes)?
+    let carrier = read_carrier(args[2], decoder)?
+    let frames = carrier.data.len() / 4
+    let report = "${pcm_id(card, plan.streams[0])} 48000 Hz S16_LE 2-channel IEC 61937 carrier\n"
+    report.push("AC-3 ${args[1]} ${carrier.bitrate} kbit/s, bursts=${frames / 1536} carrier frames=$frames\n")
+    report.push("period=${plan.period} buffer=${plan.buffer} duration=${frames / 48} ms, file ${std.json.encode(args[2])}\n")
+    report.push("Require prior stereo verification, decoder lock, matching codec and channels, low receiver level.\n")
+    report.push("Encoded data can cause loud noise on a PCM path. No analog fallback.\n")
+    let current = Receiver.state()
+    let block = if current == .Unconfirmed { "decoder unconfirmed" }
+                else if current != decoder { "decoder mode mismatch" } else { "" }
+    if !block.is_empty() { report.push("Blocked: $block.\n") }
+    let review = prepare_review(ctl, card, optical_steps(controls, true)?, report, true)?
+    if review.endpoints != paths.to_vec() { fail Error { message: "stale optical endpoints" } }
+    if !sizes.apply { return "Preview (no PCM open)\n${render_review(review)?}" }
+    if !acknowledged { fail Error { message: "receiver confirmation required" } }
+    if !block.is_empty() { fail Error { message: block } }
+    confirm_receiver(ctl, review, "APPLY AC3")?
+    let fresh = read_carrier(args[2], decoder) catch {
+        Error { message } => fail Error { message: "stale optical source: $message" }
+    }
+    if fresh != carrier { fail Error { message: "stale optical source: file changed" } }
+    require_decoder(decoder)?
+    let source = Program { frames, carrier: .Some(carrier) }
+    let meter = Meter {}
+    report.push(run_streams(ctl, review, plan, 0, source, mut meter)?)
+    report.push("Verified and restored the original IEC958 controls. Decoding and physical output unverified.\n")
+    report
+}
+
+// Allocate the status read once. Rebind the full key before every read so
+// a cached numeric ID never substitutes for the reviewed control.
+struct OpticalMonitor {
+    ctl: u64 = 0
+    id: u64 = 0
+    value: u64 = 0
+    decoder: Decoder = .Unconfirmed
+    expected: Vec<u8> = []
+    observed: Vec<u8> = []
+}
+
+fn optical_monitor(ctl: u64, target: Control, decoder: Decoder) -> OpticalMonitor
+    needs { Mixer, Alsa } fails { Error } {
+    let expected = iec_bytes(target)?
+    if target.key != mixer_key("IEC958 Playback Default") || (expected[0] & 3) != 2 {
+        fail Error { message: "missing non-audio status target" }
+    }
+    let id = target_id(target.key)?
+    errdefer Mixer.free_id(id)
+    let value: u64 = 0
+    check(Mixer.new_value(mut value), "allocate IEC958 monitor")?
+    OpticalMonitor { ctl, id, value, decoder, expected, observed: Vec.filled<u8>(176, 0) }
+}
+
+fn release_monitor(monitor: OpticalMonitor) needs { Mixer } {
+    if monitor.value != 0 { Mixer.free_value(monitor.value) }
+    if monitor.id != 0 { Mixer.free_id(monitor.id) }
+}
+
+fn check_optical(mut monitor: OpticalMonitor) needs { Mixer, Alsa, Receiver } fails { Error } {
+    require_decoder(monitor.decoder)?
+    Mixer.value_id(monitor.value, monitor.id)
+    let rc = Mixer.read(monitor.ctl, monitor.value)
+    if rc < 0 { check(rc, "read IEC958 transfer status")? }
+    Mixer.iec958(monitor.value, mut monitor.observed)
+    if monitor.observed != monitor.expected { fail Error { message: "IEC958 status lost" } }
+}

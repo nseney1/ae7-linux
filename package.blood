@@ -1,0 +1,10 @@
+Package {
+    name: "ae7"
+    entry: "ae7.main"
+    toolchain: "0.0.29"
+    caps: [.Fs, .Env, .Stdio, .Clock, .Random]
+    ffi: Ffi {
+        symbols: ["snd_*", "poll", "ppoll", "sigemptyset", "sigaddset", "sigprocmask", "signalfd", "read", "close", "getuid"]
+        linux: Link { libs: ["asound"] }
+    }
+}

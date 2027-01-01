@@ -1,0 +1,113 @@
+namespace ae7
+
+@derive(Eq, std.Json)
+pub struct Card {
+    index: i32
+    slot: str
+    id: str
+    codec: str
+}
+
+fn entries(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.list(path) catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "$path: $kind" }
+    }
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let value = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "$path: $kind" },
+        std.Malformed { .. } => fail Error { message: "invalid text in $path" }
+    }
+    value.trim()
+}
+
+fn field(data: str, key: str) -> str fails { Error } {
+    let value = ""
+    let prefix = "$key="
+    for line in data.lines() {
+        if line.starts_with(prefix) {
+            if !value.is_empty() { fail Error { message: "duplicate $key" } }
+            value = line[prefix.len()..line.len()].clone()
+            if value.is_empty() { fail Error { message: "empty $key" } }
+        }
+    }
+    if value.is_empty() { fail Error { message: "missing $key" } }
+    value
+}
+
+fn formatted(s: str, pattern: str) -> bool {
+    if s.len() != pattern.len() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if pattern.byte(i) == 120 {
+            if !((c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)) {
+                return false
+            }
+        } else if c != pattern.byte(i) { return false }
+    }
+    true
+}
+
+fn suffix(name: str, prefix: str) -> i32 fails { Error } {
+    let raw = name[prefix.len()..name.len()].clone()
+    let n = std.num.parse_u64(raw) ?? 256
+    if n > 255 || "$n" != raw { fail Error { message: "invalid device name $name" } }
+    n.to_i32()
+}
+
+fn codec_for(index: i32) -> str needs { std.sys.Fs } fails { Error } {
+    let base = "/sys/bus/hdaudio/devices"
+    let prefix = "hdaudioC${index}D"
+    let matched = ""
+    for entry in entries(base)? {
+        if !entry.name.starts_with(prefix) { continue }
+        let _ = suffix(entry.name, prefix)?
+        let path = "$base/${entry.name}"
+        if read("$path/vendor_id")? != "0x11020011" { continue }
+        if read("$path/subsystem_id")? != "0x11020081" ||
+            field(read("$path/uevent")?, "DRIVER")? != "snd_hda_codec_ca0132" {
+            fail Error { message: "codec mismatch on card$index" }
+        }
+        if !matched.is_empty() { fail Error { message: "ambiguous AE-7 codec" } }
+        matched = entry.name.clone()
+    }
+    if matched.is_empty() { fail Error { message: "codec mismatch or missing on card$index" } }
+    matched
+}
+
+pub fn discover() -> Card needs { std.sys.Fs } fails { Error } {
+    let base = "/sys/class/sound"
+    let cards = Vec.new<Card>()
+    for entry in entries(base)? {
+        if !entry.name.starts_with("card") { continue }
+        let index = suffix(entry.name, "card")?
+        let path = "$base/${entry.name}"
+        let data = read("$path/device/uevent")?
+        if !data.contains("PCI_") { continue }
+        let pci = field(data, "PCI_ID")?
+        if !formatted(pci, "xxxx:xxxx") { fail Error { message: "invalid PCI_ID" } }
+        if pci != "1102:0010" { continue }
+        let pair = field(data, "PCI_SUBSYS_ID")?
+        if !formatted(pair, "xxxx:xxxx") { fail Error { message: "invalid PCI_SUBSYS_ID" } }
+        if pair != "1102:0081" { continue }
+        let slot = field(data, "PCI_SLOT_NAME")?
+        // Linux BDF permits device 00..1f and function 0..7.
+        if !formatted(slot, "xxxx:xx:xx.x") || slot.byte(8) > "1".byte(0) || slot.byte(11) > "7".byte(0) {
+            fail Error { message: "invalid PCI_SLOT_NAME" }
+        }
+        if field(data, "DRIVER")? != "snd_hda_intel" {
+            fail Error { message: "unexpected PCI driver at $slot" }
+        }
+        let id = read("$path/id")?
+        if id.is_empty() { fail Error { message: "empty card id at $slot" } }
+        cards.push(Card { index, slot, id, codec: codec_for(index)? })
+    }
+    if cards.is_empty() { fail Error { message: "no AE-7 found (PCI 1102:0010 subsystem 1102:0081)" } }
+    if cards.len() != 1 { fail Error { message: "ambiguous AE-7 (multiple cards)" } }
+    cards[0].clone()
+}
+
+pub fn recheck(card: Card) needs { std.sys.Fs } fails { Error } {
+    if discover()? != card { fail Error { message: "AE-7 identity changed" } }
+}

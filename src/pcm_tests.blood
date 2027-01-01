@@ -1,0 +1,46 @@
+namespace ae7
+
+test "PCM preview selects by direction and name after renumbering" {
+    provide { std.sys.Host, std.os.Libc, FileOwner, Alsa, Mixer, Interrupt, Pcm } {
+        let card = Card { index: 11, id: "Creative", slot: "0000:05:00.0", codec: "hdaudioC11D3" }
+        let endpoints = [
+            Endpoint { name: "CA0132 Analog", device: 7, capture: false, available: 1, total: 1 },
+            Endpoint { name: "CA0132 What U Hear", device: 6, capture: true, available: 0, total: 1 },
+            Endpoint { name: "CA0132 Digital", device: 5, capture: false, available: 1, total: 1 },
+            Endpoint { name: "CA0132 Analog", device: 8, capture: true, available: 1, total: 1 },
+        ]
+        let controls = [Control {
+            key: Key { name: "IEC958 Default PCM Playback Switch", iface: 2, index: 0, device: 0, subdevice: 0 },
+            kind: 1, count: 1, readable: true, tlv: false, writable: true, inactive: false,
+            volatile_value: false, locked: false, user: false, values: [0]
+        }]
+        let plan = probe(["duplex", "48000", "S16_LE"], card, endpoints, controls, ReviewFile {})?
+        assert plan.starts_with("Preview")
+        assert plan.contains("playback hw:11,7")
+        assert plan.contains("capture hw:11,8")
+        assert !plan.contains("hw:11,6")
+        assert probe(["monitor", "44100", "S24_LE"], card, endpoints, controls, ReviewFile {})?.contains("capture hw:11,6")
+        assert probe(["digital", "96000", "S32_LE"], card, endpoints, controls, ReviewFile {})?.contains("playback hw:11,5")
+        assert probe(["5.1", "48000", "S16_LE"], card, endpoints, controls, ReviewFile {})?.contains("6 channels")
+    }
+}
+
+test "PCM probe rejects unknown, duplicate or missing directions, invalid rates and extra flags" {
+    provide { std.sys.Host, std.os.Libc, FileOwner, Alsa, Mixer, Interrupt, Pcm } {
+        let card = Card { index: 11, id: "Creative", slot: "0000:05:00.0", codec: "hdaudioC11D3" }
+        let ep = Endpoint { name: "CA0132 Analog", device: 7, capture: false, available: 1, total: 1 }
+        let eps = [ep.clone(), ep.clone()]
+        let .Err(duplicate) = try probe(["stereo", "48000", "S16_LE"], card, eps, [], ReviewFile {}) else { assert false; return }
+        assert duplicate.message == "ambiguous CA0132 Analog playback endpoint"
+        let .Err(missing) = try probe(["duplex", "48000", "S16_LE"], card, [ep.clone()], [], ReviewFile {}) else { assert false; return }
+        assert missing.message == "missing CA0132 Analog capture endpoint"
+        let .Err(rate) = try probe(["stereo", "4294967296", "S16_LE"], card, eps, [], ReviewFile {}) else { assert false; return }
+        assert rate.message == "invalid PCM rate"
+        let .Err(depth) = try probe(["stereo", "48000", "FLOAT"], card, eps, [], ReviewFile {}) else { assert false; return }
+        assert depth.message == "invalid PCM format"
+        let .Err(target) = try probe(["default", "48000", "S16_LE"], card, eps, [], ReviewFile {}) else { assert false; return }
+        assert target.message == "invalid PCM target"
+        let .Err(extra) = try probe(["input", "48000", "S16_LE", "--apply", "--apply"], card, eps, [], ReviewFile {}) else { assert false; return }
+        assert extra.message.starts_with("usage")
+    }
+}

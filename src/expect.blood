@@ -1,0 +1,76 @@
+namespace ae7
+
+struct ReviewFile {
+    path: str = ""
+    request: Vec<str> = []
+    expect: bool = false
+}
+
+// Encode only a comparison record. Never decode commands or decisions from
+// this file. A different CLI request must resolve from scratch.
+@derive(std.Json)
+struct Observation {
+    control: Control
+    target: Vec<i64>
+    mask: Vec<bool>
+    level: Option<BoundLevel>
+    @std.Json(omit_empty) restore_blocker: str
+}
+
+@derive(std.Json)
+struct Expectation {
+    version: u64
+    release: str
+    // Preserve the resolved defaults, warnings and scope seen by the user.
+    // Neither text field is ever interpreted as a command.
+    review: str
+    request: Vec<str>
+    card: Card
+    endpoints: Vec<Endpoint>
+    observations: Vec<Observation>
+    temporary: bool
+    profile: str
+}
+
+fn compare_review(path: str, data: str) needs { std.sys.Fs, std.os.Libc, FileOwner } fails { Error } {
+    try {
+        let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move file)?
+        verify_private(file, "review")?
+        let st = std.sys.Fs.stat_fd(file)?
+        if st.len != data.len() || std.sys.Fs.read_exact_at(file, 0, st.len)?.to_str()? != data ||
+           std.sys.Fs.stat_fd(file)? != st {
+            fail Error { message: "review mismatch: rebuild and inspect a new plan" }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "cannot read private review: $kind" },
+        std.Malformed { .. } => fail Error { message: "review mismatch: invalid text" },
+        _ => ?
+    }
+}
+
+fn constrain(binding: ReviewFile, review: Review, profile: str) -> str
+    needs { std.sys.Fs, std.os.Libc, FileOwner, Mixer } fails { Error } {
+    if binding.path.is_empty() { return "" }
+    let observations = Vec.new<Observation>()
+    for step in review.steps {
+        observations.push(Observation { control: step.before.clone(), target: step.after.values.clone(),
+                                        level: step.level.clone(), mask: step.mask.clone(),
+                                        restore_blocker: step.restore_blocker.clone() })
+    }
+    let record = Expectation {
+        version: 2, release: release_version().trim(), review: render_review(review)?,
+        request: binding.request.clone(), card: review.card.clone(),
+        endpoints: review.endpoints.clone(), observations, temporary: review.temporary,
+        profile: profile.clone()
+    }
+    let text = std.json.encode(record)
+    text.push("\n")
+    if text.len() > 65536 { fail Error { message: "review exceeds 65536 bytes" } }
+    if binding.expect {
+        compare_review(binding.path, text)?
+        return text
+    }
+    save_private(binding.path, std.bytes.of_str(text), "review")?
+    ""
+}

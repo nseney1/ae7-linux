@@ -1,0 +1,8 @@
+namespace ae7
+
+// S/PDIF does not give this card the receiver's identity, lock or level.
+// No receiver has qualified yet. Only the separate device-boundary tests
+// link an adapter which supplies positive or changing decoder evidence.
+layer OpticalAdapter: Receiver {
+    fn state() -> Decoder { .Unconfirmed }
+}

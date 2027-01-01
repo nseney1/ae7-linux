@@ -41,6 +41,10 @@ In an unchanged reference path, preserve integer samples exactly. An IEEE binary
 
 For experimental processing, compare a double-precision reference with any lower-precision candidate, including quiet tails, repeated filters and near-full-scale sums. Record intermediate rounding and the final integer result. Test both signed extrema. The absolute value of the most negative signed sample needs a wider or unsigned representation. See [IEEE format precision](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_math.html) and [examples of how evaluation order changes floating-point results](https://docs.nvidia.com/cuda/floating-point/index.html). The arithmetic applies across processors.
 
+### Verifying an unchanged copy
+
+Matching peak, level, modification time or length cannot establish that two files agree. Compare every byte, including the final sample, at the same precision, channel order and rate. The 2027-01-01 UTC project tests used a known stereo pattern and a temporary new file. They detected a last-word change with unchanged metadata, a swapped plan and interrupted writes. Only the test executable accepts that pattern and destination. The installed analyzer never saves PCM. See the [local cost and limits](../performance.md#private-dry-output).
+
 ## Dither
 
 Rounding after gain or reducing word length can turn a quiet fade into a repeating error pattern. Suitable dither makes the error less signal-dependent at the cost of a higher noise floor. A useful offline comparison uses triangular dither formed by adding two independent uniform draws, each one destination quantization step wide and centered at zero.

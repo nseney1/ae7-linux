@@ -7,6 +7,13 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def prefix(name, marker):
+    source = (ROOT / f"tests/{name}.blood.in").read_text()
+    if source.count(marker) != 1:
+        raise ValueError(f"review the {name} fixture before sharing")
+    return source.partition(marker)[0]
+
+
 def build(root, name):
     shutil.copytree(ROOT / "src", root / "src")
     shutil.copyfile(ROOT / "build/version.blood", root / "src/version.blood")
@@ -17,10 +24,10 @@ def build(root, name):
     body = (ROOT / f"tests/{name}.blood.in").read_text()
     if name == "loudness":
         # Include the same bounded stereo converter, without its test CLI.
-        shared, marker, _ = (ROOT / "tests/resample.blood.in").read_text().partition("priv fn conversion(")
-        if not marker:
-            raise ValueError("review the test converter entry point")
-        body = shared + body
+        body = prefix("resample", "priv fn conversion(") + body
+    if name == "export":
+        # Share the typed plan and the byte-preserving integer renderer.
+        body = prefix("render", "priv fn extent(") + body
     main.write_text(original + body)
     manifest = (ROOT / "package.blood").read_text()
     (root / "package.blood").write_text(manifest.replace('libs: ["asound"]', 'libs: []'))

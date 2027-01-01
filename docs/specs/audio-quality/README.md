@@ -13,7 +13,7 @@ Start by measuring a short, local stereo file without requiring a sound card. Th
 | Implementer | [Plan](implementation_plan.md), [requirements](requirements.md), [design](design.md), [algorithms](algorithms.md) and [tasks](tasks.md) |
 | Reviewer | [Review record](review.md), [native progress](../progress.md) and [prior findings](../review.md) |
 | Next session | [Copyable prompt](prompt.md) |
-| Offline experiments | [Reconstruction and final integers](peak-budget.md), [rendering](rendering.md) and [duplex cancellation](evidence.md#one-period-trial) |
+| Offline experiments | [Reconstruction and final integers](peak-budget.md), [rendering](rendering.md), [meter comparison](meter-comparison.md), [private dry output](private-delivery.md) and [duplex cancellation](evidence.md#one-period-trial) |
 
 ## What would change for the listener
 

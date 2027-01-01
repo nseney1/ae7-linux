@@ -19,12 +19,12 @@ struct FixturePlan {
     destination: str
 }
 
-priv fn parse_fixture(raw: str) -> FixturePlan fails { Error } {
+priv fn parse_fixture(raw: str, target: str) -> FixturePlan fails { Error } {
     if raw.len() > 1024 { fail Error { message: "invalid plan" } }
     let spec = std.json.decode<FixturePlan>(raw) catch {
         std.json.Bad { .. } => fail Error { message: "invalid plan" }
     }
-    if spec.schema != "ae7.render.fixture.v1" || spec.tail != "aligned" || spec.destination != "memory" ||
+    if spec.schema != "ae7.render.fixture.v1" || spec.tail != "aligned" || spec.destination != target ||
        spec.channels.len() != 2 || spec.channels[0] != "FL" || spec.channels[1] != "FR" {
         fail Error { message: "invalid plan" }
     }
@@ -83,7 +83,7 @@ priv fn fixture_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt, std.sys
     fails { Error, std.sys.IoError } {
     if args.len() == 5 && args[0] == "extent" { return extent(args)? }
     if args.len() != 3 || args[0] != "compare" { fail Error { message: "invalid fixture" } }
-    let spec = parse_fixture(args[1])?
+    let spec = parse_fixture(args[1], "memory")?
     let token = cancellation()?
     defer end_cancel(token)?
     let input = ["analyze", "pcm", "source", "${spec.rate_hz}", spec.format.clone(), "${spec.frames}"]

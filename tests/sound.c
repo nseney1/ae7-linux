@@ -467,6 +467,10 @@ int openat(int dir, const char *path, int flags, ...) {
     int fd = syscall(SYS_openat, dir, path, flags, mode);
     if (fd >= 0 && (flags & O_CREAT) && (flags & O_EXCL) && !strcmp(path, "take.raw")) {
         output_fd = fd;
+        if (scenario("export-short") || scenario("export-short-cancel")) {
+            assert(dir != AT_FDCWD && (flags & O_NOFOLLOW) && mode == 0600);
+            assert(fcntl(fd, F_GETFD) == FD_CLOEXEC);
+        }
         if (scenario("export-dir") || scenario("export-dir-full")) export_dir = dir;
     }
     return fd;
@@ -474,6 +478,16 @@ int openat(int dir, const char *path, int flags, ...) {
 
 ssize_t write(int fd, const void *data, size_t count) {
     if (fd == output_fd && scenario("rec-interrupt")) raise(SIGINT);
+    if (fd == output_fd && (scenario("export-short") || scenario("export-short-cancel"))) {
+        if (!partly_written) {
+            assert(count > 7);
+            count = 7;
+            partly_written = true;
+            if (scenario("export-short-cancel")) raise(SIGINT);
+        } else {
+            assert(scenario("export-short") && lseek(fd, 0, SEEK_CUR) == 7);
+        }
+    }
     if (fd == output_fd && (scenario("rec-full") || scenario("rec-both") || scenario("export-dir-full"))) {
         if (partly_written) return fail(ENOSPC);
         partly_written = true;
@@ -484,6 +498,9 @@ ssize_t write(int fd, const void *data, size_t count) {
 
 int fsync(int fd) {
     if (fd == output_fd && scenario("rec-sync")) return fail(EIO);
+    if (fd == output_fd && scenario("export-mode")) assert(!fchmod(fd, 0640));
+    if (fd == output_fd && scenario("export-link"))
+        assert(!link("private-marker/take.raw", "private-marker/linked.raw"));
     if (fd == output_fd && scenario("rec-replaced")) {
         char before[PATH_MAX], after[PATH_MAX];
         assert(snprintf(before, sizeof before, "%s/take.raw", getenv("AE7_ROOT")) < PATH_MAX);
@@ -524,6 +541,7 @@ int close(int fd) {
 static unsigned info_queries;
 
 __attribute__((destructor)) static void finish_audit(void) {
+    if (scenario("export-short") || scenario("export-short-cancel")) assert(partly_written);
     if (getenv("AE7_CPU_QUANTUM")) record("info_queries %u\n", info_queries);
 }
 

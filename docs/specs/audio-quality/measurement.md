@@ -1,6 +1,6 @@
 # Measurement, listening and release protocol
 
-This is a proposal for Q01–Q17. The current [qualification tool](../../../tests/qualification.py) and [qualification ledger](../qualification.json) describe the native project. They have no field that certifies a DSP algorithm. The [research inventory](research.md) explains which methods support which conclusions.
+Use the [run record](evidence.md) to distinguish completed tests from proposed work. The current [qualification tool](../../../tests/qualification.py) and [qualification ledger](../qualification.json) describe the native project. They have no field that certifies a DSP algorithm. The [research inventory](research.md) explains which methods support which conclusions.
 
 ## Questions before any experiment
 
@@ -19,7 +19,7 @@ Write one testable claim. Name the component, input class, path, baseline, varia
 
 ## Proposed evidence format
 
-Introduce a separate, bounded `ae7.quality-evidence.v1` document and validator when a feature needs reusable results. Do not append unrecognized fields to the existing schema 2 ledger. Preserve original records. Require an explicit migration, tests and updated documentation before linking the two formats in a release gate. An evidence record is data and can never trigger a command, import a file, start a stream, extend consent or approve an artifact.
+The [offline validator](../../../tests/quality_evidence.py) accepts a narrow `ae7.quality-evidence.v1` profile for two generated Q01–Q02 methods. See [scope and limitations](evidence.md#evidence-boundaries). The broader format below remains a proposal. Do not append unrecognized fields to the existing schema 2 ledger. Preserve original records. Require an explicit migration, tests and updated documentation before linking the two formats in a release gate. An evidence record is data and can never trigger a command, import a file, start a stream, extend consent or approve an artifact.
 
 One object represents one run of one declared method. Reject duplicate or unknown keys, malformed UTF-8, non-finite numbers, Boolean values where an integer is expected, invalid dates, impossible units, contradictory status, unresolved references and out-of-range lengths. Begin with a maximum of 64 KiB for the UTF-8 record, nesting depth 8, 256 observations, 256 bytes per label and 64 characters per identifier. Use finite SI quantities or explicitly referenced dBFS, dBTP, LUFS, LKFS, LU and LSB measurements. Record integer counts, indices, clock rate and origin, plus reduced signed rational delays with positive denominators in seconds or frames at the named rate. Preserve UTC times with a trailing Z and lowercase SHA-256 for public artifacts. Identify the generator and version for public synthetic stimuli. Private media IDs must be opaque and local. Do not publish their fingerprints.
 

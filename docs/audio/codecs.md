@@ -11,7 +11,7 @@
 | Make dialogue easier to follow | Evaluate dialogue processing and [dynamics](dynamics.md) separately | Compare intelligibility, artifacts and peak level |
 | Preserve a pre-encoded receiver stream | Use a dedicated validated transport with a compatible decoder | Check complete bursts and receiver mode |
 
-The current CLI reads identified raw stereo PCM for file playback. It provides no FLAC, MP3, AAC or Opus decoder. Keep media decoding separate. Never pass a container, packet or digital carrier to a raw PCM command.
+The current CLI reads identified raw stereo PCM for [offline analysis](../commands.md#offline-analysis) and separately reviewed file playback. It provides no FLAC, MP3, AAC or Opus decoder. Keep media decoding separate. Never pass a container, packet or digital carrier to a raw PCM command.
 
 ## Lossless
 

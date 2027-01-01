@@ -17,7 +17,9 @@ A quiet passage, a low mixer setting, a small digital peak and low sound pressur
 
 Use `ae7 status --levels` to inspect the first row. [ALSA](https://www.alsa-project.org/alsa-doc/alsa-lib/group___control.html) can convert raw controls when the driver supplies suitable metadata. On one AE-7, raw 99 meant 0 dB on Master and +9 dB on Front. Never derive acoustic level by adding the two. A missing scale stays unknown.
 
-For a sample magnitude fraction x greater than zero, peak dBFS is `20 log10(x)`. Half scale gives about −6.02 dBFS. Report a silent channel as silence. Keep sample peaks, the sign of rail hits and possible intersample peaks distinct. The current meter reports peak magnitudes and counts exact full-scale and zero samples per slot. A rail count by itself cannot establish analog clipping.
+Use [`ae7 analyze pcm`](../commands.md#offline-analysis) for the sample peak and RMS of a local file. Both channels use the magnitude of the most negative integer the format can represent as full scale. For a peak fraction x greater than zero, peak dBFS is `20 log10(x)`. A constant half-scale signal gives about −6.02 dBFS for both peak and RMS. One negative full-scale sample followed by one zero gives 0 dBFS peak and about −3.01 dBFS RMS.
+
+If every sample in a channel is zero, its state is `silence` and both dB fields are `null`. Read the signed endpoint counts directly. The positive endpoint falls slightly below unit magnitude and its dB value can round to zero. An endpoint count alone cannot establish analog clipping. The file summary includes neither reconstructed peaks nor programme loudness.
 
 ## Loudness
 
@@ -25,7 +27,7 @@ For a sample magnitude fraction x greater than zero, peak dBFS is `20 log10(x)`.
 
 For integrated loudness use complete 400 ms blocks with 75% overlap. Gate first at −70 LKFS, then 10 dB below the first gated result while retaining the absolute gate. Ten seconds contain at most 97 complete blocks. Report insufficient duration or no qualifying blocks explicitly. An arbitrary numerical result for silence can lead to an unsafe gain request.
 
-[EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) defines momentary (0.4 s), short-term (3 s) and integrated readings. [Tech 3342](https://tech.ebu.ch/docs/tech/tech3342.pdf) defines Loudness Range using a separate distribution of gated short-term readings. Very short excerpts and silence can mislead this statistic. Do not use one-second identification tones to characterize programme dynamics.
+[EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) defines momentary (0.4 s), short-term (3 s) and integrated readings. [Tech 3342](https://tech.ebu.ch/docs/tech/tech3342.pdf) defines Loudness Range using a separate distribution of gated short-term readings. The 2023 edition of Tech 3341 requires a meter in EBU Mode to indicate that range is unstable for the first 60 seconds. That includes every excerpt within the ten-second file limit here. Do not use one-second identification tones to characterize programme dynamics.
 
 At 44.1 kHz, use rate-appropriate weighting coefficients. For rates above 48 kHz, Attachment 2 to Annex 1 of BS.1770-6 describes two approaches. A measurement branch may use a high-quality conversion to 48 kHz or lower, or combine the specified low-pass response with K-weighting transformed for the higher rate. Keep the original playback samples untouched. Record the method when comparing meters. Check the actual revision behind each tool.
 
@@ -34,6 +36,8 @@ At 44.1 kHz, use rate-appropriate weighting coefficients. For rates above 48 kHz
 Reconstruction between adjacent samples can exceed the largest stored value. Annex 2 of [BS.1770-6](https://www.itu.int/rec/R-REC-BS.1770-6-202612-I/en) describes an oversampled estimate. A practical power-of-two test matrix reaching at least 192 kHz internally is 8× at 44.1, 4× at 48, 4× at 88.2 and 2× at 96 kHz. These are possible analysis factors. They specify no preferred playback rate.
 
 Validate the interpolation filter, gain compensation, boundary history and final tail with independent test signals. Check every output after the final gain, mix, conversion or lossy decode. A finite estimator has uncertainty. No digital meter establishes the analog amplifier’s limit or safe hearing level.
+
+For example, consider two adjacent S16 samples of 16384 surrounded by zeros. The stored peak is 0.5 of full scale. Ideal sinc interpolation gives 2/π, about 0.636620, halfway between them. A short experimental filter gave about 0.634098 on this example. Even rounding 16383.5 to 16384 in the last step can take that ideal peak across a proposed limit of 0.636610. These fractions illustrate a calculation. They give no listening recommendation or general safety margin.
 
 ## Normalization
 

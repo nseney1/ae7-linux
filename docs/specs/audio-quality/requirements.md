@@ -1,6 +1,6 @@
 # Audio quality requirements
 
-These requirements govern proposed work. The [existing native requirements](../requirements.md) and [live operating limits](../../testing.md#live-operations) still apply. Each QR row maps to the Q task with the same number. Optional requirements apply only when the corresponding feature is proposed for delivery. The first milestone is QR01 and QR02.
+These requirements govern the [offline analyzer](evidence.md#offline-analysis) and subsequent experiments. The [existing native requirements](../requirements.md) and [live operating limits](../../testing.md#live-operations) still apply. Each QR row maps to the Q task with the same number. Optional requirements apply only when the corresponding feature is proposed for delivery. QR01 and QR02 have offline fixture evidence.
 
 ## User outcomes
 

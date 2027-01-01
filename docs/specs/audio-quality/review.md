@@ -2,6 +2,12 @@
 
 **2027-01-01 UTC.** This review concerns proposed work against native source `89581660756d13b62d44e5203f0d14dcf5105534`. It does not qualify new behavior. Use [the task register](tasks.md) for failure cases and [the evidence protocol](measurement.md) for proof. Review acceptance, implementation success, physical qualification and publication remain separate.
 
+## Implementation follow-up
+
+The [run record](evidence.md) applies to the later working tree at `d7a0078`. Independent subprocess review reproduced a filename collision after invalid UTF-8 replacement and an uninterruptible full stdout pipe. The analyzer now checks original argument bytes before lookup and restores the signal mask before output. Both regressions have public tests. The same review found exact agreement for generated full-length inputs across all three formats. The native one-period cancellation requirement still fails in duplex simulation. No live line of evidence changed.
+
+The [continuous reference](peak-budget.md) exposed a larger miss than the original finite grid, and the post-rounding comparison caught the test harness using a fixed 4× factor. Review checked the derivative, infinite tails, midpoint arithmetic, work limit and analytic controls. A polarity comment now covers both signs of the centered spectrum. The [one-period experiment](evidence.md#one-period-trial) reproduces the native failure and demonstrates a possible correction only in a linked test build. Keep the cost increase, pending queue disclosure and unqualified routes in the decision.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.
@@ -62,4 +68,4 @@ A separate reviewer checked the revised set against the source, human guides, re
 | Five cited sources were missing from the development topic links. | Restore the hearing guidance, product reference, FIR and neural resampling references. New failing tests removed topic coverage or inserted an unregistered URL. The checker now follows citations in both directions within each collection. All 70 development citations and 68 user-guide citations resolve in a shared registry of 82 sources. |
 | The research tooling changed the tested input digest. | Preserve the original and later digests with their scope in [progress](../progress.md#inputs-and-offline-verification). Use the actual staged inputs when resuming. |
 
-The index contains 88 topics including all 25 original findings, ten later reviews and the 17-task quality plan. The [two-frame smoke test](tasks.md#first-delivery) was executed against the native CLI. It failed at the expected return-code assertion with the usage diagnostic. Keep it as the next session’s starting behavior. No Q implementation, standards conformance, physical trial or distribution qualification is claimed here.
+The index contains 88 topics including all 25 original findings, ten later reviews and the 17-task quality plan. The [two-frame smoke test](tasks.md#first-delivery) was executed against the native CLI. It failed at the expected return-code assertion with the usage diagnostic. That result belongs to the original review. The [working tree](evidence.md#first-public-regression) now passes the same check. Standards conformance, physical trials and distribution qualification remain open.

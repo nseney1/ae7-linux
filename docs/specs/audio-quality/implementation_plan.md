@@ -1,6 +1,6 @@
 # Audio quality implementation plan
 
-**Decision for the next session, 2027-01-01 UTC.** Begin Q01 and Q02 with an offline stereo analyzer. Preserve every native control, review, status row, transfer and package contract. Use the [task register](tasks.md) as the execution order. Neither this proposal nor the availability of a control grants permission to use a device.
+**Checkpoint, 2027-01-01 UTC.** The [offline analyzer](evidence.md#offline-analysis) implements Q01 and Q02. Keep the later [experiments](tasks.md) separate from public commands until their acceptance criteria are met. Preserve every native control, review, status row, transfer and package contract. No device permission follows from this plan.
 
 ## Ground truth and goals
 
@@ -17,7 +17,7 @@ Impact is the consequence of a wrong result or the usefulness of a verified one.
 
 | Tier and finding | Impact / effort / confidence | Evidence and proposed fix | First paths and exit check |
 | --- | --- | --- | --- |
-| 1. Discovery blocks device-free analysis | High / small / high | [Current dispatch](../../../src/main.blood) discovers hardware after recognized commands. The existing [file reader](../../../src/samples.blood) can validate a snapshot separately. Dispatch a dedicated offline request first. | Q01, `src/main.blood` and proposed `tests/analysis.py`. Real process succeeds without devices, graph, sockets or sound configuration. |
+| 1. Discovery could block device-free analysis | High / small / high | [Current dispatch](../../../src/main.blood) separates analysis from hardware discovery. The existing [file reader](../../../src/samples.blood) can validate a snapshot separately. Keep offline dispatch first. | Q01, `src/main.blood` and `tests/analysis.py`. Real process succeeds without devices, graph, sockets or sound configuration. |
 | 1. A long full-scale S32 input overflows a single energy counter | High / medium / high | [Exact bounds](algorithms.md#integer-reference) and independent arbitrary-precision checks. Keep integer samples until a requested transform. | Q02, `src/samples.blood` and proposed `src/analysis.blood`. All partitions and extrema agree with the independent oracle. |
 | 1. Meters can confuse peaks, programme level and exposure | High / large / high | [Metering evidence](research.md#metering) and the existing [level guide](../../audio/dynamics.md). Separate measurement branches and refuse an unsupported result. | Q03–Q05. Check rate-specific vectors, final tails, channel maps, units and unavailable states. |
 | 1. A processed preview might authorize a different signal | High / large / high | [Native consent](../../../src/review.blood), [transaction recovery](../../../src/transaction.blood) and [safety review](review.md). Bind input, processor order, render, settings, destination and return state. | Q06. Stale or cancelled requests cannot reach an unreviewed operation. |

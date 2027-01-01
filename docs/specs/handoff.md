@@ -65,11 +65,13 @@ The [Mint observations](../compatibility.md#read-only-diagnostics) cover both st
 
 ## Implementation checkpoint
 
+Commit `93872fc` added `ae7 analyze pcm` on top of `d7a0078`. The historical fixture records identify the base plus the measured input digest. Check both before comparing them with a later build. Run `make test-analysis test-quality` with devices hidden and compare the [input and archive identities](audio-quality/evidence.md#current-verification). Keep the [peak and final-word trials](audio-quality/peak-budget.md) and the [one-period trial](audio-quality/evidence.md#one-period-trial) separate from shipping interfaces. Do not replay an earlier authorization, transfer a native result to a new artifact or expose an unqualified processing stage.
+
 T01 and T02 protected both kernel checkers against ordinary and extended fixture output and added read-only driver dB reporting. Keep both trace checks. Use the [task register](tasks.md) for acceptance criteria, the [progress record](progress.md) for completed and open work and [the evidence matrix](../compatibility.md) for the exact tested scope. The original design and reviews describe decisions at the start of implementation.
 
 The primary headphones were identified by the owner as the original DT 1990 PRO 250 Ω with Dekoni Audio Elite Velour pads. The inner SB1521 3.5 mm outlet has one historical left/right listening observation. Reconfirm the actual connection, pads and level before any future comparison. Unknown wear, seal, gain and acoustic response prevent an equipment-specific recommendation.
 
-Read [the contribution guide](../../CONTRIBUTING.md) and [Aegis audit](aegis-audit.md) before editing. Check the [proposed audio quality work](audio-quality/implementation_plan.md) and [copyable prompt](audio-quality/prompt.md) independently of the current hardware gates. The command reference and audio guide ship with the CLI. The [indexed research](../corpus/README.md), specifications, qualification inputs and test tools stay in the repository.
+Read [the contribution guide](../../CONTRIBUTING.md) and [Aegis audit](aegis-audit.md) before editing. Check the [offline results](audio-quality/evidence.md), [quality plan](audio-quality/implementation_plan.md) and [copyable prompt](audio-quality/prompt.md) independently of the current hardware gates. The command reference and audio guide ship with the CLI. The [indexed research](../corpus/README.md), specifications, qualification inputs and test tools stay in the repository.
 
 ## Paste-ready prompt
 

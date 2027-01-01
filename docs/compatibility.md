@@ -2,6 +2,21 @@
 
 Creative's Windows specifications describe comparison targets. The Linux column records [observations](design.md#hardware-baseline) on one Linux Mint 22.3 system with kernel `7.0.0-56-generic` and ALSA 1.2.11. **A listener confirmed the SB1521 3.5 mm headphone path.** A listed control shows what the driver exposes. Its effect on the signal remains unverified. “Unknown” means evidence is missing.
 
+## Offline file analysis
+
+On 2027-01-01 UTC, CLI `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` passed [local stereo analysis](commands.md#offline-analysis) on synthetic files at 44100, 48000, 88200 and 96000 Hz. Fixtures covered S16_LE, sign-extended S24_IN32_LE and S32_LE. They checked endpoints, silence, high-precision peak and RMS, exact integer energy through a separate test build, interruption and output failure. Seven private-namespace traces covered success and refusals without a device, service, side file or child process. See the [matched cost measurements](performance.md#file-analysis-cost).
+
+This feature reports digital samples only. No decoder, true-peak or loudness meter, correction, renderer, level change or file export is enabled by it. Hardware, listening and package results below retain their original build boundaries. The owner's original 250 Ω DT 1990 PRO with Dekoni Audio Elite Velour pads uses the inner SB1521 3.5 mm socket. Fit, wear, measured output and response remain unknown.
+
+### Experiments outside the CLI
+
+On 2027-01-01 UTC, separate test executables built from the development tree based on `d7a0078` showed two limits. Neither changes the capabilities listed above.
+
+| Synthetic test | Observation | Still open |
+| --- | --- | --- |
+| Final integer words and reconstruction | A 64-word pattern gave an estimate about 3.29 dB below an ideal sinc model. [Rounding can also change the result](audio/dynamics.md#true-peak). | No protective ceiling, analog peak or general export claim. |
+| Simulated 48 kHz stereo duplex with a 32-frame period and 128-frame buffer | With a full write accepted and cancellation inside it, the native loop submitted 128 playback and 32 capture frames. A trial limited to one period with extra cancellation checks submitted 32 and zero. | Only the trial stopped before the peer read. Native behavior is unchanged. Physical queues, timing and device recovery remain unverified. |
+
 ## Read-only diagnostics
 
 On Mint 22.3 on 2026-12-31 UTC, both isolated status watches used one read-only control open and four successful endpoint queries. Ordinary status made 74 mixer reads and zero TLV reads. With `--levels` it made 101 mixer reads and 42 TLV reads. Neither trace showed a PCM open, lock, write, subprocess or socket. The isolated desktop client could not connect. The executable linked libasound, libc, libm, the loader and vDSO.
@@ -12,7 +27,7 @@ Separate host traces covered 21 previews including EQ load, routing, stereo file
 
 On 2027-01-01 UTC the CLI `af32d732ee1b51aaac8545d0d862d3cff6148d812c00795d3ccc4442bb5199e8` repeated both isolated watches and all 21 previews with the same read counts and matching status before and after the previews. In the normal desktop session each 100 ms watch timed out with an unchanged initial snapshot when its explicit watch heading and timeout line were removed. Both ordinary reports matched their watch snapshots. The 32 separate level rows left the plain report intact. The SHA-256 digests were `a0ee6b2eee617bb73931f51190ba749fe3f2c89c1f928d0806fb26b64d891496` for plain output and `d34c609246c83a71ef1115636917c8dd853e8cc35b675226faf89c0201e8e1cc` with levels. These digests describe this card and moment only.
 
-**Current development check, 2027-01-01 UTC.** The native executable `b43fba2acf845e061e8844cdfd3f47a54a9f7b5ced54c13e71534ec93a4abe4d` matched the two earlier report digests and all 32 level rows. Both 100 ms watches timed out normally with the same snapshots. In socket isolation the two watches again made 74 and 101 value reads, 0 and 42 TLV reads and four endpoint queries each. All 22 previews, now including a v2 listening profile, passed their individual trace checks. Status matched before and after. These commands used no live PCM open, write or lock.
+**Earlier development check, 2027-01-01 UTC.** The native executable `b43fba2acf845e061e8844cdfd3f47a54a9f7b5ced54c13e71534ec93a4abe4d` matched the two earlier report digests and all 32 level rows. Both 100 ms watches timed out normally with the same snapshots. In socket isolation the two watches again made 74 and 101 value reads, 0 and 42 TLV reads and four endpoint queries each. All 22 previews, now including a v2 listening profile, passed their individual trace checks. Status matched before and after. These commands used no live PCM open, write or lock.
 
 **Unresolved earlier observation.** In one separate run at the end of 2026-12-31 UTC, build `989e4e18` passed each preview trace but its before and after status differed. The original checker discarded the differing rows. No cause or affected control can be assigned. Later observations matched. The checker now preserves a bounded diff on a failure.
 
@@ -148,13 +163,13 @@ Only headphones and the SB1521 are confirmed for these comparisons. No analyzer,
 
 On 2027-01-01 UTC, Linux Mint 22.3, PipeWire 1.0.5, WirePlumber 0.4.17 and libasound 1.2.11, adapter `6ef7eec2e0988970eede47e72a25367e15023df565c7fc7b6b310a5bf740ec6b` matched one device by PCI address, identifiers and card. The analog stereo duplex profile reported ACP enabled. UCM status was unknown. Direct link counts were zero for the matching two-channel sink and source at this instant. The input port `analog-input-linein` disagreed with ALSA Microphone. Output `analog-output-lineout;output-speaker` agreed with manual Speakers. This is a successful diagnostic comparison. The physical source is unresolved.
 
-A second check on the same date with adapter `c8788d63f92058d879aae4b4e62f8e5a17f1256332cd05177737de45fabc2b3a` and the current CLI reproduced the input disagreement and output agreement. The active direct link counts were zero at that instant. Native levels matched before and after the comparison.
+A second check on the same date with adapter `c8788d63f92058d879aae4b4e62f8e5a17f1256332cd05177737de45fabc2b3a` and the then-current CLI `b43fba2a` reproduced the input disagreement and output agreement. The active direct link counts were zero at that instant. Native levels matched before and after the comparison.
 
 With the [snapshot piped in](testing.md#3-optional-desktop-comparison), the isolated adapter made one read-only control open, 74 mixer reads, no TLV reads and four successful endpoint queries. There was no PCM open, subprocess, socket or change to the surrounding native levels. Separate fixtures covered two cards, missing sessions, stale identities and indirect streams. The adapter ships separately. No UCM configuration, routing policy or desktop service was installed.
 
 ### Release status
 
-**Development only.** The default [evidence report](testing.md#release-evidence) distinguishes the native CLI and optional comparison program. Current Mint desktop evidence includes ordinary status, levels and bounded watch for this CLI, plus the explicitly invoked adapter. Earlier stream configurations, transfers and listening results have their own build and date limits. An isolated socket environment and simulated package roots do not satisfy an ALSA-only installation. Ubuntu 24.04 hardware, adverse conditions, real installation, upgrade and removal, boot and resume remain pending. The panel awaits a passing agreed CLI scope and an approved toolkit. See the development checkout's `docs/specs/qualification.json` for the individual records and `docs/specs/progress.md` for build checks.
+**Development only.** The default [evidence report](testing.md#release-evidence) distinguishes the native CLI and optional comparison program. The earlier CLI's three Mint desktop observations do not transfer to the analyzer build. Its normal report has 100 open cells. The unchanged adapter retains one matching observation with 57 gaps. Neither component passes strict qualification. Earlier stream configurations, transfers and listening results have their own build and date limits. An isolated socket environment and simulated package roots do not satisfy an ALSA-only installation. Ubuntu 24.04 hardware, adverse conditions, real installation, upgrade and removal, boot and resume remain pending. The panel awaits a passing agreed CLI scope and an approved toolkit. See the development checkout's `docs/specs/qualification.json` for the individual records and `docs/specs/progress.md` for build checks.
 
 Follow the [operator tests and result format](testing.md#physical-tests-to-run-with-an-operator) only with explicit approval for live changes and audio. Record fixture tests separately. Repeat on Ubuntu 24.04 LTS and Mint 22.3 with other cards present, after suspend and cold boot, and across package installation and removal. Check the ALSA-only core independently of optional UCM2 and desktop integration. A suspected kernel fault needs a direct ALSA reproduction and [driver comparison](design.md#when-to-work-on-the-kernel).
 

@@ -1,6 +1,15 @@
-# Proposed tasks and acceptance gates
+# Audio quality tasks and acceptance gates
 
-All Q tasks are **open**. [Native T tasks](../progress.md) and [hardware evidence](../../compatibility.md) retain their own status. The new commands, modules, test files and evidence format below are proposals. Keep the current [command reference](../../commands.md) accurate. Add a public form there only after behavioral implementation.
+**2027-01-01 UTC.** See the [run record](evidence.md) for the exact build, first failures, commands, costs and limitations. [Native T tasks](../progress.md) and [hardware evidence](../../compatibility.md) retain their own status.
+
+* **Q01–Q02 implemented and exercised offline.** [File analysis](../../commands.md#offline-analysis) is the sole new user command. Run `make test-analysis` and, where supported, `make isolation-fixtures`.
+* **Q03–Q10 have test-only references.** Run `make test-quality`. The [bypass, rate and loudness trials](rendering.md) test finite synthetic inputs. Peak under-read, transient overshoot and missing conformance evidence prevent protective or processing claims. The [continuous reference, rounding and dither tests](peak-budget.md) include an ideal peak crossing after ties-to-even rounding.
+* **Q11–Q14 have synthetic controls only.** Held-out fits, impulse routing, a coding surrogate and a one-tap echo reference cannot establish acoustic, codec or speech performance.
+* **Q15 measured locally.** Keep the [costs and regressions](../../performance.md#file-analysis-cost) with their controls. No new optimization or real-time guarantee. Use `BLOOD_JOBS=2 python3 -B tests/quality_cost.py` after the device-free suite to repeat the Q03 and Q16 comparisons.
+* **Q16 blocked.** The native simulation still exceeds a period. The [linked experiment](evidence.md#one-period-trial) stops before the peer on selected interruptions at increased CPU cost. No physical queues, approved chain or live authority are established.
+* **Q17 partial.** Two [fixture records](analysis-evidence-delivery.json) have a bounded checker. Full quality and native release qualification remain open.
+
+Below, proposed modules are potential locations for future delivery. Disposable executable sources use `tests/*.blood.in` and stay out of packages.
 
 ## Work register
 
@@ -34,7 +43,7 @@ Build Q01 and Q02 together. Read [design](design.md#offline-analysis), [the inte
 
 **Baseline.** Rebuild and run the [native checks](../progress.md#inputs-and-offline-verification) inside a hardware-isolated environment. Verify both kernel checker processes on real fixture command output in ordinary and level-enabled modes before changing dispatch. On 2027-01-01 UTC at `89581660756d13b62d44e5203f0d14dcf5105534` the valid request below returned 1 with empty stdout and a usage error. CLI binary SHA-256 was `b43fba2acf845e061e8844cdfd3f47a54a9f7b5ced54c13e71534ec93a4abe4d`. Reverify at your actual checkout.
 
-**Red.** Put this behavior in a public subprocess test before any implementation. The following standalone smoke check deliberately expects the proposed success. The current CLI fails that assertion. Keep test failures for syntax, device discovery, malformed output and wrong math distinct.
+**Red.** The first public subprocess test preceded implementation. The following standalone smoke check deliberately expects the proposed success. The baseline CLI failed that assertion and the working build passes it. Keep test failures for syntax, device discovery, malformed output and wrong math distinct.
 
 ```sh
 test ! -e /dev/snd && python3 -B - <<'PY'

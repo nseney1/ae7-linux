@@ -28,6 +28,10 @@ On 2027-01-01 UTC, a test-only executable prepared a generated stereo pattern an
 
 The source experiment in `docs/specs/audio-quality/chain.md` compared dry and processed bytes on 2027-01-01 UTC. For 8193 generated 24-bit stereo frames at 96 kHz, the 44.1 kHz, 16-bit result included a fixed filter, linked dynamics, conversion, triangular dither and final peak measurement. Median CPU rose from 1.306 to 13.664 ms and elapsed p95 from 1.919 to 18.414 ms. The highest process peak RSS rose from 2964 to 3896 KiB. These 30 pairs include process startup and different amounts of comparison data. No audio was sent to a file or device.
 
+## Lookahead cost
+
+A 2027-01-01 UTC test checked 540 pairs of synthetic maximum detectors against exact stereo answers. For ten descending seconds of 96 kHz audio and 480 frames of lookahead, median CPU was 294.470 ms scanning each window and 43.169 ms with a three-block method. Their highest peak RSS was 17660 and 17664 KiB respectively. A separate block scan took less median CPU but on one dense one-second trial reached 191.645 ms elapsed against a control maximum of 104.406 ms. See `docs/specs/audio-quality/lookahead.md` for every control, tail, work count and memory bound. The measurements include process and file overhead. No live deadline or limiter is qualified.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

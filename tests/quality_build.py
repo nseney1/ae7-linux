@@ -22,6 +22,8 @@ def build(root, name):
     if not entry:
         raise ValueError("review the program entry point")
     body = (ROOT / f"tests/{name}.blood.in").read_text()
+    if name == "dynamics":
+        body = (ROOT / "tests/lookahead.blood.in").read_text() + body
     if name == "loudness":
         # Include the same bounded stereo converter, without its test CLI.
         body = prefix("resample", "priv fn conversion(") + body

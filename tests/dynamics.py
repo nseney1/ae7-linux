@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+import lookahead
 from peaks import FACTORS, convolution
 from peak_reference import peak_interval
 from quality_build import build
@@ -124,6 +125,86 @@ class Dynamics(unittest.TestCase):
                 self.assertEqual(row[1:3], list(samples[n]))
                 expected = max(abs(x) for pair in samples[n:n+delay+1] for x in pair)
                 self.assertEqual(row[3], expected)
+
+    def test_window_compare(self):
+        # A full detector reaches the last peak exactly at the right edge.
+        raw = bytes(480*8) + struct.pack("<ii", 0, -2**31)
+        (self.root/"source").write_bytes(raw)
+        (self.root/"oracle").write_bytes(struct.pack("<ii", -2**31, 0)*481)
+        child = subprocess.run([self.binary, "windows", "direct", "481", "480", "32"],
+                               cwd=self.root, env={}, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=5)
+        self.assertEqual((child.returncode, child.stderr), (0, b""))
+        self.assertEqual(json.loads(child.stdout)["verified"], 481)
+
+    def windows(self, args, error="", fault=""):
+        env = {} if not fault else dict(LD_PRELOAD=str(lookahead.BUILD/"analysis_io.so"), ANALYSIS_FAULT=fault)
+        r = subprocess.run([self.binary, "windows", *map(str, args)], cwd=self.root, env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=5, text=True)
+        self.assertEqual((r.returncode, r.stderr), (int(bool(error)), error))
+        if error:
+            self.assertEqual(r.stdout, "")
+        else:
+            return json.loads(r.stdout)
+
+    def test_window_costs(self):
+        for case in ("tied", "pulse", "rise", "fall", "burst", "dense", "zero"):
+            for n, delay, period in ((1, 480, 32), (65, 0, 32), (129, 1, 64), (407, 31, 128),
+                                     (4097, 480, 32), (1001, 479, 64)):
+                raw, oracle, peaks = lookahead.prepare(self.root, lookahead.stimulus(case, n), delay)
+                for method in lookahead.METHODS:
+                    with self.subTest(case=case, n=n, method=method):
+                        out = self.windows([method, n, delay, period])
+                        self.assertEqual(out, lookahead.summary(method, peaks, delay, period))
+                        if method == "bounded":
+                            self.assertLessEqual(out["max_update"], 4)
+                            self.assertLessEqual(out["max_period"], 4*period)
+                self.assertEqual((self.root/"source").read_bytes(), raw)
+                self.assertEqual((self.root/"oracle").read_bytes(), oracle)
+
+    def test_every_bounded_delay(self):
+        for delay in range(481):
+            with self.subTest(delay=delay):
+                frames = 3*(delay+1)+7
+                _, _, peaks = lookahead.prepare(self.root, lookahead.stimulus("dense", frames), delay)
+                out = self.windows(["bounded", frames, delay, 32])
+                self.assertEqual(out, lookahead.summary("bounded", peaks, delay, 32))
+                self.assertLessEqual(out["max_update"], 4)
+
+    def test_expiry_at_period_boundary(self):
+        # Input tick 512 starts a new period. Its window must omit the
+        # peak at 31, keep the lower peak at 32, and see the final one.
+        frames = [(0, 0)]*1025
+        frames[31], frames[32], frames[-1] = (-2**31, 0), (0, 1), (0, 2**31-1)
+        _, oracle, peaks = lookahead.prepare(self.root, frames, 480)
+        self.assertEqual(struct.unpack_from("<iiiiii", oracle, 31*8), (-2**31, 0, -1, 0, 0, 0))
+        for period in (32, 64, 128):
+            for method in lookahead.METHODS:
+                out = self.windows([method, len(frames), 480, period])
+                self.assertEqual(out, lookahead.summary(method, peaks, 480, period))
+
+    def test_window_rejections(self):
+        for args in ([], ["other", 10, 1, 32], ["direct", 10, "00", 32], ["block", 0, 5, 32],
+                     ["deque", 1, 481, 32], ["direct", 1, 1, 0], ["bounded", 1, 1, 1025],
+                     ["bounded", 960001, 0, 32], ["block", 5, 5, 32, "live"]):
+            self.windows(args, "invalid window\n")
+        _, oracle, _ = lookahead.prepare(self.root, lookahead.stimulus("dense", 4097), 480)
+        for method in lookahead.METHODS:
+            args = [method, 4097, 480, 32]
+            (self.root/"oracle").write_bytes(oracle)
+            for fault in ("interrupt", "calculation"):
+                self.windows(args, "canceled by signal 2\n", fault=fault)
+            for i in (0, len(oracle)-8, len(oracle)-4):
+                (self.root/"oracle").write_bytes(oracle[:i]+bytes([oracle[i]^1])+oracle[i+1:])
+                self.windows(args, "window mismatch\n")
+            (self.root/"oracle").write_bytes(oracle[:-1])
+            self.windows(args, "PCM source size must be 32776 bytes\n")
+
+    def test_window_profile(self):
+        rows = lookahead.profile(self.binary, self.root, 2, "burst", 4097, 480, 32, ["bounded"])
+        self.assertEqual(len(rows[0]["observations"]), 2)
+        for name in ("control", "trial"):
+            self.assertGreater(rows[0][name]["peak_kib"], 0)
 
     def test_no_gain_or_automatic_target(self):
         for config in (("fixed", 1, 1, 0, 0, 0, 0), ("compress", -20, .5, 6, 0, 0, 0),

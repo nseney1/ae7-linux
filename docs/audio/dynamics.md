@@ -59,6 +59,10 @@ A downward compressor reduces gain above a threshold. In an ideal hard-knee stea
 
 [Giannoulis, Massberg and Reiss](https://aes.org/publications/elibrary-page/?id=16354) compare compressor designs. The driver’s Smart Volume labels do not identify any particular detector or transfer curve. Evaluate a card setting with stepped levels and bursts before drawing that conclusion.
 
+## Lookahead
+
+At 96 kHz, seeing 5 ms ahead means delaying by 480 frames and checking 481 values including the current frame. In one [offline comparison](../performance.md#lookahead-cost) the method with the fewest comparisons on a descending burst still required up to 480 in one update. The bounded method needed at most four per update at higher total cost. Both agreed on every maximum. Neither calculation determines how to change gain or what happens between samples.
+
 ## Limiting
 
 A limiter aims to bound peaks. A lookahead design delays the audio so that its gain envelope can respond in advance, as in [FFmpeg’s alimiter](https://ffmpeg.org/ffmpeg-filters.html). Check first and last peaks, adjacent peaks, rapid gain changes, left/right balance, recovery to silence and the reconstructed output. Avoid automatic makeup gain. Compare against the unprocessed signal at matched playback level.

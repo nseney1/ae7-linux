@@ -6,6 +6,8 @@ See the new file measurements below and the earlier [CPU comparison and threadin
 
 The Q03 study in the source tree at `docs/specs/audio-quality/band-model.md` compared startup and validation with a serial reconstruction, then compared the same binary with and without optional screening. On this host on 2027-01-01 UTC the 960000-frame median CPU cost fell from 2799.86 to 1347.53 ms with screening. Maximum peak RSS stayed at 10128 KiB for both. A follow-up with unequal channels raised p95 elapsed from 65.71 to 76.90 ms. The follow-up failed the stated acceptance rule. Keep serial computation as the reference. The trial is outside the CLI and the model alone cannot provide a protective ceiling.
 
+A separate [ten-second stress case](audio/dynamics.md#true-peak) on 2027-01-01 UTC measured 10.122 / 3753.577 ms median CPU for validation / validation plus a serial ideal-sinc reference. Elapsed p95 was 201.685 / 4397.661 ms and maximum peak memory was 10076 / 35184 KiB. The host load changed substantially across 300 measured pairs, including shorter cases. Use `BLOOD_JOBS=2 python3 -B tests/ideal_cost.py --runs 30` after the device-free fixture build. See `docs/specs/audio-quality/ideal.md` for input hashes, independent peak calculations, failure cases and individual comparisons. This tool is outside the CLI and both packages.
+
 ## Repeating the native comparisons
 
 In the checkout, `python3 -B tests/benchmark.py --cpu --observations --runs 30` includes individual process measurements alongside the normal aggregate results. Run only on the device-free fixtures described below. This checks the current executable. To compare versions, supply a preserved executable and its expected hash with `--compare` and `--sha256`.

@@ -85,6 +85,8 @@ Use a documented finite interpolator with unit steady-state gain per phase. Reta
 
 The [continuous reference and counterexamples](peak-budget.md#independent-continuous-model) bound an ideal sinc model for short synthetic vectors. The independent calculation includes extrema outside the first and last sample times. Its numerical width does not cover the finite filter’s reconstruction error. Keep the measured under-read and an unresolved threshold distinct from an approved allowance.
 
+The [full-length ideal trial](ideal.md) replaces a quadratic sum with signed geometric recurrences on the half-frame grid. It checks the actual coefficients with integer and high-precision arithmetic, refines the result to 64 samples per frame and bounds both outside tails. The largest measured discrepancy from the finite estimator is on an artificial high-frequency stress case. Keep every interval tied to its own kernel, precision and file boundary.
+
 ## Loudness and range
 
 1. Lock the exact edition and coefficients. For 48 kHz apply the two published K-weighting sections in order to each active channel. Use independently validated response-matched coefficients for 44.1 kHz. Never reuse the 48 kHz constants blindly. For 88.2 and 96 kHz, implement the high-quality measurement-only conversion to 48 kHz first. Compare the alternative high-rate low-pass and transformed sections from Attachment 2 to Annex 1 as a separate method. Render object-based input first. Acoustical playback never takes this measurement branch.

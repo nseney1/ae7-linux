@@ -52,6 +52,17 @@ Work from the following dependencies. Each row starts with an observable failure
 
 A passing fixture changes only its own evidence class. Opening a stream, a listening trial, installing a package, acquiring assets, adding a dependency or expanding the shipped command set each has its own unmet prerequisite. Integration into the development and main branches carries no release or device approval.
 
+## Remaining independent work
+
+**2027-01-01 UTC.** The first five steps above now have generated evidence. The complete comparison still lacks native installations and physical measurements. Continue in the order below. The extra trial interfaces live only in disposable tools. Preserve the first rejected estimates and the measured overhead even if a later method works.
+
+1. **Q03 and Q15.** Extend the [ideal continuous reference](ideal.md) through ten seconds. Test a short known miss first, then require independent enclosures of both signs and every phase. Use a worst-case finite sequence at each rate, compare the returned point against a direct sum and measure the cost against identical validation. Treat the waveform model as a separate assumption.
+2. **Q15.** In the reader, test whether the valid signed 24-bit range can rule out the two existing aligned carrier markers without a second pass over a valid chunk. Keep the exact marker refusal ahead of a different sign error anywhere in the same chunk. An error in an earlier chunk must remain first. Preserve every accepted byte, guard and recheck. Keep the [existing thresholds](native-cost.md#scalar-trial-conditions), including early failures. Reject a candidate on any failed comparison.
+3. **Q05.** The direct transform on generated shapes has no signed file path. Exercise an explicitly selected channel and frequency interval on generated PCM at each accepted precision and rate. Require a bounded aggregate only. Test silence, partial bands, a changed low bit, padding and incomplete hops. Check against direct frequency sums and window-weighted time energy. Keep the direct reference. Measure any separate generic transform at several lengths before reuse.
+4. **Q08.** Measure scalar full convolution first. Only investigate transformed convolution with a plausible work crossover. Check the entire returned sequence, both overlapping ends, non-integral block counts, state reset, delay and memory. Use original generated taps, with no room or headphone correction claim.
+5. **Q14.** In a test separate from the [known-clock comparison](echo.md), withhold overlap labels from the candidate. Use held-out generated far and near sequences. Count mistaken updates, rejected training opportunities, residual energy and distortion separately. A heuristic cannot confer permission, replace the dry reference, repair a missing clock or qualify speech.
+6. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
+
 ## Decisions still open
 
 * Which playback and capture routes will the first quality release advertise, and which platforms actually have access to them?

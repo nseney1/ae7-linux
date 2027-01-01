@@ -41,6 +41,8 @@ Validate the interpolation filter, gain compensation, boundary history and final
 
 For example, consider two adjacent S16 samples of 16384 surrounded by zeros. The stored peak is 0.5 of full scale. Ideal sinc interpolation gives 2/π, about 0.636620, halfway between them. A short experimental filter gave about 0.634098 on this example. Even rounding 16383.5 to 16384 in the last step can take that ideal peak across a proposed limit of 0.636610. These fractions illustrate a calculation. They give no listening recommendation or general safety margin.
 
+The input length can matter too. Reflect a sequence of alternating positive and negative samples about the middle of a file. All the terms in the ideal sinc sum reinforce each other halfway between the central samples. On a generated ten-second, 96 kHz example the largest stored magnitude was just under full scale. The ideal peak was about 9.578 times that magnitude. The experimental 2× filter gave about 2.366. The [source comparison](../performance.md#reconstruction-cost) checks the arithmetic. This deliberately extreme pattern does not predict a headphone response or set a recommended gain. The file analyzer still reports sample values only.
+
 In one [in-memory test](../performance.md#in-memory-rendering) on 2027-01-01 UTC, the right channel of a generated stereo signal peaked at 0.176910 after the final rounding step and at 0.182368 on a finite reconstruction grid. The test rechecked the original words even when changing one bit made no difference to the reduced-precision result. Any change to the original, settings or output invalidates that comparison. No processed file or live command is available.
 
 ## Normalization

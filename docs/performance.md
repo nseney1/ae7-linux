@@ -20,6 +20,22 @@ On 2027-01-01 UTC, two external codec processes operating on 48001 generated ste
 
 On 2027-01-01 UTC, 390 paired offline measurements covered conversion, loudness and spectrum experiments. For ten seconds of 96 kHz stereo S32, the meter that first converted to 48 kHz used 727.232 ms median CPU and 17628 KiB maximum peak RSS. Filtering on the original clock used 907.290 ms and 10144 KiB. The median within-pair CPU increase was 169.835 ms. Elapsed p95 went from 918.645 to 1299.977 ms. A shorter 88.2 kHz comparison gave a median change of −1.456 ms. The methods also [differ near the band edge](audio/dynamics.md#loudness). See `docs/specs/audio-quality/meter-comparison.md` in the source tree for the signals, unfavorable results and all 13 controls. No active audio path uses these meters.
 
+## Private dry output
+
+On 2027-01-01 UTC, a test-only executable prepared a generated stereo pattern and, in the delivery trial, rechecked it and saved a new private file after a one-off pseudo-terminal exchange. In 30 alternating pairs at 96 kHz for ten seconds of S32 the delivery cost 6.954 ms more CPU at the median than preview. Maximum delivery elapsed was 1438.419 ms including synchronization. A second run using refusal at the same prompt as the control found 16976 KiB peak memory through review, excluding the subsequent file write. These Linux results depend on storage, load and process setup. The source note at `docs/specs/audio-quality/private-delivery.md` preserves both runs, the launcher's memory overhead and the observed failures.
+
+## In-memory rendering
+
+The source experiment in `docs/specs/audio-quality/chain.md` compared dry and processed bytes on 2027-01-01 UTC. For 8193 generated 24-bit stereo frames at 96 kHz, the 44.1 kHz, 16-bit result included a fixed filter, linked dynamics, conversion, triangular dither and final peak measurement. Median CPU rose from 1.306 to 13.664 ms and elapsed p95 from 1.919 to 18.414 ms. The highest process peak RSS rose from 2964 to 3896 KiB. These 30 pairs include process startup and different amounts of comparison data. No audio was sent to a file or device.
+
+## Lookahead cost
+
+A 2027-01-01 UTC test checked 540 pairs of synthetic maximum detectors against exact stereo answers. For ten descending seconds of 96 kHz audio and 480 frames of lookahead, median CPU was 294.470 ms scanning each window and 43.169 ms with a three-block method. Their highest peak RSS was 17660 and 17664 KiB respectively. A separate block scan took less median CPU but on one dense one-second trial reached 191.645 ms elapsed against a control maximum of 104.406 ms. See `docs/specs/audio-quality/lookahead.md` for every control, tail, work count and memory bound. The measurements include process and file overhead. No live deadline or limiter is qualified.
+
+## Two-pass comparison
+
+On 2027-01-01 UTC, a first reading of ten seconds of generated stereo S16 at 48 kHz took 7.630 ms median CPU. Reading, attenuating, comparing every rounded word to a separate reference, measuring again and checking reconstructed peaks took 80.961 ms. The highest peak RSS rose from 4556 to 8296 KiB. Elapsed p95 rose from 8.128 to 84.943 ms in 30 pairs. The comparison includes an additional file read. See `docs/specs/audio-quality/targets.md` for the shorter and refused requests and the separate nonlinear sampling tests. The CLI has no normalization command.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

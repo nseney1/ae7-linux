@@ -1,0 +1,169 @@
+// Maximum detector only. Count comparisons of two detector values.
+// There is no gain law or signal output attached to this experiment.
+@derive(std.Json)
+struct WindowStats {
+    method: str
+    delay: u64
+    period: u64
+    ticks: u64
+    verified: u64 = 0
+    comparisons: u64 = 0
+    max_update: u64 = 0
+    max_period: u64 = 0
+    aligned_max: u64 = 0
+}
+
+struct WindowState {
+    width: u64
+    values: Vec<u64>
+    extra: Vec<u64> = []
+    prefix: u64 = 0
+    head: u64 = 0
+    size: u64 = 0
+    work: u64 = 0
+}
+
+priv fn direct_max(mut s: WindowState, t: u64, x: u64) -> u64 {
+    s.values[t % s.width] = x
+    if t+1 < s.width { return 0 }
+    let peak = s.values[0]
+    for j in 1..s.width { peak = std.num.max(peak, s.values[j]) }
+    s.work = s.width-1
+    peak
+}
+
+// Form all suffixes at once when a complete block arrives. A new
+// prefix overwrites only suffixes that have already expired.
+priv fn block_max(mut s: WindowState, t: u64, x: u64) -> u64 {
+    let j = t % s.width
+    s.values[j] = x
+    if j == 0 { s.prefix = x }
+    else {
+        s.prefix = std.num.max(s.prefix, x)
+        s.work = 1
+    }
+    if j+1 == s.width {
+        for k in 1..s.width {
+            let i = j-k
+            s.values[i] = std.num.max(s.values[i], s.values[i+1])
+        }
+        s.work = s.work+s.width-1
+        return s.prefix
+    }
+    if t+1 < s.width { return 0 }
+    s.work = s.work+1
+    std.num.max(s.values[j+1], s.prefix)
+}
+
+// Newest tied value survives. One rise after a long descent can pop
+// every remaining entry in a single update.
+priv fn deque_max(mut s: WindowState, t: u64, x: u64) -> u64 {
+    if s.size > 0 && s.extra[s.head]+s.width <= t {
+        s.head = (s.head+1) % s.width
+        s.size = s.size-1
+    }
+    while s.size > 0 {
+        let last = (s.head+s.size-1) % s.width
+        s.work = s.work+1
+        if s.values[last] > x { break }
+        s.size = s.size-1
+    }
+    let next = (s.head+s.size) % s.width
+    s.values[next] = x
+    s.extra[next] = t
+    s.size = s.size+1
+    s.values[s.head]
+}
+
+// W = 2H or 2H+1. During the current H-block build one suffix of the
+// previous block per tick, from right to left. Every required suffix
+// is ready by the tick that asks for it. At most one full block lies
+// between that suffix and the current prefix. Keep three rotating slots.
+priv fn bounded_max(mut s: WindowState, t: u64, x: u64) -> u64 {
+    let h = s.width/2
+    let b = t/h
+    let j = t%h
+    let slot = b%3
+    s.values[t%(3*h)] = x
+    if j == 0 { s.extra[slot] = x }
+    else {
+        s.extra[slot] = std.num.max(s.extra[slot], x)
+        s.work = 1
+        if b > 0 {
+            let i = (b*h-1-j)%(3*h)
+            s.values[i] = std.num.max(s.values[i], s.values[i+1])
+            s.work = s.work+1
+        }
+    }
+    if t+1 < s.width { return 0 }
+    let n = t+1-s.width
+    let result = std.num.max(s.values[n%(3*h)], s.extra[slot])
+    s.work = s.work+1
+    if n/h+2 == b {
+        result = std.num.max(result, s.extra[(b-1)%3])
+        s.work = s.work+1
+    }
+    result
+}
+
+priv fn window_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() != 5 { fail Error { message: "invalid window" } }
+    let method: u8 = match args[1] {
+        "direct" => 0, "block" => 1, "deque" => 2, "bounded" => 3,
+        _ => fail Error { message: "invalid window" }
+    }
+    let frames = std.num.parse_u64(args[2]) ?? 0
+    let delay = std.num.parse_u64(args[3]) ?? 481
+    let period = std.num.parse_u64(args[4]) ?? 0
+    if frames == 0 || frames > 960000 || delay > 480 || period == 0 || period > 1024 ||
+       "$frames" != args[2] || "$delay" != args[3] || "$period" != args[4] {
+        fail Error { message: "invalid window" }
+    }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let request = ["analyze", "pcm", "source", "96000", "S32_LE", args[2].clone()]
+    let source = analysis_source(request, token.fd)?
+    request[2] = "oracle"
+    let oracle = analysis_source(request, token.fd)?
+    let width = delay+1
+    let slots = if method == 3 { 3*(width/2) } else { width }
+    let s = WindowState { width, values: Vec.filled<u64>(slots, 0) }
+    if method == 2 { s.extra = Vec.filled<u64>(width, 0) }
+    if method == 3 { s.extra = Vec.filled<u64>(3, 0) }
+    let cost = Vec.filled<u64>(period, 0)
+    let rolling: u64 = 0
+    let aligned: u64 = 0
+    let out = WindowStats { method: args[1].clone(), delay, period, ticks: frames+delay }
+    // Zero flush gives exactly the truncated maximum for nonnegative values.
+    for t in 0..out.ticks {
+        if t%256 == 0 { check_cancel(token.fd)? }
+        let x: u64 = if t >= frames { 0 } else {
+            std.num.max(magnitude(source.wide[2*t].to_i64()), magnitude(source.wide[2*t+1].to_i64()))
+        }
+        s.work = 0
+        let peak = if delay == 0 { x }
+                   else if method == 0 { direct_max(mut s, t, x) }
+                   else if method == 1 { block_max(mut s, t, x) }
+                   else if method == 2 { deque_max(mut s, t, x) }
+                   else { bounded_max(mut s, t, x) }
+        let index = t%period
+        if index == 0 { aligned = 0 }
+        aligned = aligned+s.work
+        rolling = rolling-cost[index]+s.work
+        cost[index] = s.work
+        out.comparisons = out.comparisons+s.work
+        out.max_update = std.num.max(out.max_update, s.work)
+        out.max_period = std.num.max(out.max_period, rolling)
+        out.aligned_max = std.num.max(out.aligned_max, aligned)
+        if t >= delay {
+            // The negative magnitude represents both S32 endpoints exactly.
+            let i = 2*(t-delay)
+            if oracle.wide[i].to_i64() != -peak.to_i64() || oracle.wide[i+1] != 0 {
+                fail Error { message: "window mismatch" }
+            }
+            out.verified = out.verified+1
+        }
+    }
+    check_cancel(token.fd)?
+    std.json.encode(out)
+}

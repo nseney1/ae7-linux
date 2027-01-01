@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+import lookahead
 from peaks import FACTORS, convolution
 from peak_reference import peak_interval
 from quality_build import build
@@ -27,6 +28,33 @@ def check_ceiling(words, ceiling, measured):
     if max(hi for _, hi in bounds) > ceiling:
         raise ValueError("unresolved ideal peak")
     raise ValueError("unqualified allowance")
+
+
+def component(values, index):
+    """Complex one-sided coefficient over a complete generated period."""
+    step = math.tau*index/len(values)
+    real = math.fsum(x*math.cos(step*i) for i, x in enumerate(values))
+    imag = math.fsum(x*math.sin(step*i) for i, x in enumerate(values))
+    return 2*complex(real, -imag)/len(values)
+
+
+def probe(factor, bins=(79,)):
+    """Sample the analytic periodic stimulus directly. No interpolation."""
+    n = 240*factor
+    return [(.8*math.fsum(math.cos(math.tau*k*j/n) for k in bins)/len(bins), 0.)
+            for j in range(n)]
+
+
+def instantaneous(sample):
+    # Closed form for T=-20, W=6, ratio=4 and instantaneous smoothing.
+    if sample == 0:
+        return 0.
+    x = abs(sample)/.1
+    if x <= 10**(-3/20):
+        return sample
+    if x >= 10**(3/20):
+        return math.copysign(.1*x**.25, sample)
+    return sample*10**(-((20*math.log10(x)+3)**2)/320)
 
 
 class Dynamics(unittest.TestCase):
@@ -115,6 +143,72 @@ class Dynamics(unittest.TestCase):
         self.assertLess(worst, 1e-10)
         print(f"Q09, {len(rows)} frames, maximum gain difference {worst:.6g} dB")
 
+    def test_alias_probe(self):
+        # Over exactly 5 ms at 48 kHz, the 15.8 kHz tone's third harmonic
+        # folds onto bin 3. Compare ideal periodic baseband coefficients,
+        # retaining the failed base-rate control and its original threshold.
+        targets = {}
+        for factor in (64, 128):
+            ref = [instantaneous(x) for x, _ in probe(factor)]
+            targets[factor] = [component(ref, k) for k in (3, 79)]
+        for a, b in zip(targets[64], targets[128], strict=True):
+            self.assertLess(abs(a-b), 1e-8)
+        for factor in (1, 2, 4, 8):
+            samples = probe(factor)
+            self.assertLess(abs(component([x for x, _ in samples], 3)), 1e-12)
+            out = self.trial(samples)
+            for row, (x, _) in zip(out, samples, strict=True):
+                self.assertAlmostEqual(row[1], instantaneous(x), delta=1e-12)
+                self.assertEqual(row[2], 0)
+            values = [r[1] for r in out]
+            amplitude, fundamental = (component(values, k) for k in (3, 79))
+            self.assertLess(abs(fundamental-targets[128][1]), 1e-6)
+            if factor == 1:
+                self.assertGreater(abs(amplitude), .04)
+            else:
+                self.assertLess(abs(amplitude), 1e-5)
+                self.assertLess(abs(amplitude-targets[128][0]), 1e-5)
+            print(f"Q09 grid {factor}x, 600 Hz {abs(amplitude):.12g}, 15800 Hz {abs(fundamental):.12g}")
+        print("Q09 finer grids at 600 Hz", *(abs(t[0]) for t in targets.values()))
+
+    def test_harmonics_and_intermodulation(self):
+        samples = probe(1, (19, 29))
+        dry = [x for x, _ in samples]
+        wet = [row[1] for row in self.trial(samples)]
+        independent = [instantaneous(x) for x in dry]
+        for k in (9, 39, 57, 87, 67, 77):
+            self.assertLess(abs(component(dry, k)), 1e-12)
+            product = component(wet, k)
+            self.assertGreater(abs(product), .001)
+            self.assertLess(abs(product-component(independent, k)), 1e-12)
+            print(f"Q09 {k*200} Hz product {abs(product):.9g}")
+
+    def test_linked_modulation(self):
+        # FL bass affects FR through the common gain. Evaluate one
+        # full 50 Hz period after the first cycle, including its state.
+        samples = [(.8*math.sin(math.tau*i/960), .01*math.cos(math.tau*i/48)) for i in range(1920)]
+        settings = ("compress", -20, 4, 6, .001, .01, 0)
+        rows = self.trial(samples, settings)
+        quiet = self.trial([(0., r) for _, r in samples], settings)
+        self.assertEqual([r[2] for r in quiet], [r for _, r in samples])
+        gain = 0.
+        expected = []
+        for (l, r), row in zip(samples, rows, strict=True):
+            p = max(abs(l), abs(r))
+            target = 20*math.log10(instantaneous(p)/p) if p else 0.
+            gain += -math.expm1(-1/(48 if target < gain else 480))*(target-gain)
+            expected.append(r*10**(gain/20))
+            self.assertAlmostEqual(row[1]*r, row[2]*l, delta=1e-15)
+            self.assertAlmostEqual(row[2], expected[-1], delta=1e-12)
+        control = [row[2] for row in quiet[960:]]
+        output = [row[2] for row in rows[960:]]
+        for k in (18, 22):
+            self.assertLess(abs(component(control, k)), 1e-12)
+            sideband = component(output, k)
+            self.assertGreater(abs(sideband), 1e-7)
+            self.assertLess(abs(sideband-component(expected[960:], k)), 1e-12)
+            print(f"Q09 {k*50} Hz linked sideband {abs(sideband):.9g}")
+
     def test_inclusive_lookahead(self):
         samples = [(0., i/1024) for i in range(257)] + [(-1., 0.)]*2
         samples += [(0., -i/1024) for i in reversed(range(257))] + [(0., 0.), (.75, 0.)]
@@ -124,6 +218,86 @@ class Dynamics(unittest.TestCase):
                 self.assertEqual(row[1:3], list(samples[n]))
                 expected = max(abs(x) for pair in samples[n:n+delay+1] for x in pair)
                 self.assertEqual(row[3], expected)
+
+    def test_window_compare(self):
+        # A full detector reaches the last peak exactly at the right edge.
+        raw = bytes(480*8) + struct.pack("<ii", 0, -2**31)
+        (self.root/"source").write_bytes(raw)
+        (self.root/"oracle").write_bytes(struct.pack("<ii", -2**31, 0)*481)
+        child = subprocess.run([self.binary, "windows", "direct", "481", "480", "32"],
+                               cwd=self.root, env={}, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=5)
+        self.assertEqual((child.returncode, child.stderr), (0, b""))
+        self.assertEqual(json.loads(child.stdout)["verified"], 481)
+
+    def windows(self, args, error="", fault=""):
+        env = {} if not fault else dict(LD_PRELOAD=str(lookahead.BUILD/"analysis_io.so"), ANALYSIS_FAULT=fault)
+        r = subprocess.run([self.binary, "windows", *map(str, args)], cwd=self.root, env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=5, text=True)
+        self.assertEqual((r.returncode, r.stderr), (int(bool(error)), error))
+        if error:
+            self.assertEqual(r.stdout, "")
+        else:
+            return json.loads(r.stdout)
+
+    def test_window_costs(self):
+        for case in ("tied", "pulse", "rise", "fall", "burst", "dense", "zero"):
+            for n, delay, period in ((1, 480, 32), (65, 0, 32), (129, 1, 64), (407, 31, 128),
+                                     (4097, 480, 32), (1001, 479, 64)):
+                raw, oracle, peaks = lookahead.prepare(self.root, lookahead.stimulus(case, n), delay)
+                for method in lookahead.METHODS:
+                    with self.subTest(case=case, n=n, method=method):
+                        out = self.windows([method, n, delay, period])
+                        self.assertEqual(out, lookahead.summary(method, peaks, delay, period))
+                        if method == "bounded":
+                            self.assertLessEqual(out["max_update"], 4)
+                            self.assertLessEqual(out["max_period"], 4*period)
+                self.assertEqual((self.root/"source").read_bytes(), raw)
+                self.assertEqual((self.root/"oracle").read_bytes(), oracle)
+
+    def test_every_bounded_delay(self):
+        for delay in range(481):
+            with self.subTest(delay=delay):
+                frames = 3*(delay+1)+7
+                _, _, peaks = lookahead.prepare(self.root, lookahead.stimulus("dense", frames), delay)
+                out = self.windows(["bounded", frames, delay, 32])
+                self.assertEqual(out, lookahead.summary("bounded", peaks, delay, 32))
+                self.assertLessEqual(out["max_update"], 4)
+
+    def test_expiry_at_period_boundary(self):
+        # Input tick 512 starts a new period. Its window must omit the
+        # peak at 31, keep the lower peak at 32, and see the final one.
+        frames = [(0, 0)]*1025
+        frames[31], frames[32], frames[-1] = (-2**31, 0), (0, 1), (0, 2**31-1)
+        _, oracle, peaks = lookahead.prepare(self.root, frames, 480)
+        self.assertEqual(struct.unpack_from("<iiiiii", oracle, 31*8), (-2**31, 0, -1, 0, 0, 0))
+        for period in (32, 64, 128):
+            for method in lookahead.METHODS:
+                out = self.windows([method, len(frames), 480, period])
+                self.assertEqual(out, lookahead.summary(method, peaks, 480, period))
+
+    def test_window_rejections(self):
+        for args in ([], ["other", 10, 1, 32], ["direct", 10, "00", 32], ["block", 0, 5, 32],
+                     ["deque", 1, 481, 32], ["direct", 1, 1, 0], ["bounded", 1, 1, 1025],
+                     ["bounded", 960001, 0, 32], ["block", 5, 5, 32, "live"]):
+            self.windows(args, "invalid window\n")
+        _, oracle, _ = lookahead.prepare(self.root, lookahead.stimulus("dense", 4097), 480)
+        for method in lookahead.METHODS:
+            args = [method, 4097, 480, 32]
+            (self.root/"oracle").write_bytes(oracle)
+            for fault in ("interrupt", "calculation"):
+                self.windows(args, "canceled by signal 2\n", fault=fault)
+            for i in (0, len(oracle)-8, len(oracle)-4):
+                (self.root/"oracle").write_bytes(oracle[:i]+bytes([oracle[i]^1])+oracle[i+1:])
+                self.windows(args, "window mismatch\n")
+            (self.root/"oracle").write_bytes(oracle[:-1])
+            self.windows(args, "PCM source size must be 32776 bytes\n")
+
+    def test_window_profile(self):
+        rows = lookahead.profile(self.binary, self.root, 2, "burst", 4097, 480, 32, ["bounded"])
+        self.assertEqual(len(rows[0]["observations"]), 2)
+        for name in ("control", "trial"):
+            self.assertGreater(rows[0][name]["peak_kib"], 0)
 
     def test_no_gain_or_automatic_target(self):
         for config in (("fixed", 1, 1, 0, 0, 0, 0), ("compress", -20, .5, 6, 0, 0, 0),

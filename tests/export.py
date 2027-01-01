@@ -9,6 +9,7 @@ import pty
 import re
 from random import Random
 import select
+import signal
 import statistics
 import struct
 import subprocess
@@ -17,6 +18,7 @@ import termios
 import unittest
 
 from quality_build import ROOT, build
+from render import plan
 
 
 def bands(errors, roots):
@@ -52,11 +54,140 @@ class Export(unittest.TestCase):
         self.folder.mkdir(mode=0o700)
         self.dest = self.folder / "take.raw"
         self.raw = struct.pack("<iiii", -2**31, 2**31-1, 1, -1)
+        self.command = "export-fixture"
+        self.summary = b"synthetic S32_LE 48000 stereo 2 frames dry"
+        self.plan_path = self.root / "private-plan"
         (self.root / "source").write_bytes(self.raw)
 
-    def invoke(self):
-        return subprocess.run([self.binary, "export-fixture"], cwd=self.root, env={},
+    def prepare(self, rate, fmt, frames, nodes=()):
+        self.command = "save-plan"
+        bits = {"S16_LE": 16, "S24_IN32_LE": 24, "S32_LE": 32}[fmt]
+        pack = struct.Struct("<hh" if bits == 16 else "<ii").pack
+        half = 1 << (bits-1)
+        self.raw = pack(-half, half-1) + pack(1, -1)*(frames-1)
+        (self.root / "source").write_bytes(self.raw)
+        self.plan_path.write_text(plan(rate_hz=rate, format=fmt, frames=frames,
+                                       destination="private-fixture", nodes=nodes))
+        self.summary = f"synthetic {fmt} {rate} FL FR {frames} frames dry {len(self.raw)} bytes".encode()
+
+    def invoke(self, *args):
+        return subprocess.run([self.binary, *(args or (self.command,))], cwd=self.root, env={},
                               capture_output=True, stdin=subprocess.DEVNULL, timeout=5)
+
+    def test_private_plan(self):
+        for fmt in ("S16_LE", "S24_IN32_LE", "S32_LE"):
+            for rate, frames in ((44100, 1), (48000, 4096), (88200, 4097), (96000, 960000)):
+                with self.subTest(fmt=fmt, frames=frames):
+                    nodes = [dict(id="bypass", input="source")] if frames % 2 else []
+                    self.prepare(rate, fmt, frames, nodes)
+                    original = self.plan_path.read_bytes()
+                    preview = self.invoke("preview-plan")
+                    self.assertEqual((preview.returncode, preview.stdout, preview.stderr),
+                                     (0, self.summary+b"\n", b""))
+                    self.assertEqual(list(self.folder.iterdir()), [])
+                    self.assertEqual(self.invoke().stderr, b"not created: terminal required\n")
+                    self.trial()
+                    self.assertEqual(self.dest.read_bytes(), self.raw)
+                    self.assertEqual(self.plan_path.read_bytes(), original)
+                    self.assertEqual((self.root / "source").read_bytes(), self.raw)
+                    st = self.dest.stat()
+                    self.assertEqual((st.st_mode & 0o7777, st.st_uid, st.st_nlink), (0o600, os.getuid(), 1))
+                    self.dest.rename(self.root / f"{fmt}-{frames}")
+
+    def test_bound_bytes_and_plan(self):
+        self.prepare(88200, "S24_IN32_LE", 4097)
+        # Verify the complete final low word even with no change to
+        # size, path, descriptor identity, timestamp or peak.
+        edited = self.folder / "edited.raw"
+        os.link(self.root / "source", edited)
+        self.trial(b"not created: changed\n", fault="program-edit32")
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(edited.read_bytes(), self.raw)
+        self.trial(b"not created: changed\n", fault="program-s24-alias")
+        self.assertFalse(self.dest.exists())
+        self.plan_path.write_bytes(self.plan_path.read_bytes()+b" ")
+        def edit_plan():
+            st = self.plan_path.stat()
+            self.plan_path.write_bytes(self.plan_path.read_bytes()[:-1]+b"\n")
+            os.utime(self.plan_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.trial(b"not created: changed\n", change=edit_plan)
+        self.assertFalse(self.dest.exists())
+        def swap_plan():
+            replacement = self.root / "replacement"
+            replacement.write_bytes(self.plan_path.read_bytes())
+            replacement.replace(self.plan_path)
+        self.trial(b"not created: changed\n", change=swap_plan)
+        self.assertFalse(self.dest.exists())
+        def place_link():
+            self.dest.symlink_to(edited)
+        self.trial(b"not created: changed\n", change=place_link)
+        self.assertTrue(self.dest.is_symlink())
+        self.assertEqual(edited.read_bytes(), self.raw)
+
+    def test_denied_plan(self):
+        for spec in (b"", b"x"*1025, b"[", b"\xff", plan().encode(),
+                     ('{"schema":"other",'+plan(destination="private-fixture")[1:]).encode(),
+                     plan(destination="private-fixture", asset="private-marker").encode(),
+                     plan(destination="../take.raw").encode(),
+                     plan(destination="private-fixture", nodes=[dict(id="gain", input="source")]).encode()):
+            self.plan_path.write_bytes(spec)
+            result = self.invoke("save-plan")
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (1, b"", b"not created: invalid plan\n"))
+        self.plan_path.rename(self.root / "saved")
+        self.assertEqual(self.invoke("preview-plan").stderr, b"not created: invalid plan\n")
+        os.mkfifo(self.plan_path)
+        self.assertEqual(self.invoke("preview-plan").stderr, b"not created: invalid plan\n")
+        self.plan_path.rename(self.root / "fifo")
+        self.plan_path.symlink_to(self.root / "saved")
+        self.assertEqual(self.invoke("preview-plan").stderr, b"not created: invalid plan\n")
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.plan_path.rename(self.root / "link")
+        self.prepare(48000, "S16_LE", 2)
+        (self.root / "source").write_bytes(bytes(8))
+        self.assertEqual(self.invoke().stderr, b"not created: wrong fixture\n")
+        for flag in ("--apply", "--accept-levels", "private-marker"):
+            result = self.invoke("save-plan", flag)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b"", b""))
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_one_off_grant(self):
+        self.prepare(96000, "S32_LE", 4097)
+        replay = self.trial(b"not created: canceled\n", answer=b"no\n")
+        self.trial(b"not created: canceled\n", answer=replay)
+        self.trial(b"not created: canceled\n", answer="signal")
+        self.trial(b"not created: expired\n", answer="expire")
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_planned_partial_write(self):
+        self.prepare(44100, "S16_LE", 4097)
+        self.trial(b"incomplete: write 7 close-failed\n", fault="rec-both")
+        self.assertEqual(self.dest.read_bytes(), self.raw[:7])
+
+    def test_resumed_and_revoked_write(self):
+        self.prepare(88200, "S24_IN32_LE", 4097)
+        self.trial(fault="export-short")
+        self.assertEqual(self.dest.read_bytes(), self.raw)
+        self.dest.rename(self.root / "short")
+        self.trial(b"incomplete: interrupted 7 closed\n", fault="export-short-cancel")
+        self.assertEqual(self.dest.read_bytes(), self.raw[:7])
+        self.dest.rename(self.root / "short-cancel")
+        self.prepare(96000, "S32_LE", 960000)
+        self.trial(b"incomplete: interrupted 65536 closed\n", fault="rec-interrupt")
+        self.assertEqual(self.dest.read_bytes(), self.raw[:65536])
+
+    def test_late_link(self):
+        self.prepare(48000, "S32_LE", 4097)
+        self.trial(b"incomplete: changed 32776 closed\n", fault="export-link")
+        self.assertEqual(self.dest.read_bytes(), self.raw)
+        self.assertTrue(self.dest.samefile(self.folder / "linked.raw"))
+        self.assertEqual(self.dest.stat().st_nlink, 2)
+
+    def test_late_permissions(self):
+        self.prepare(48000, "S32_LE", 4097)
+        self.trial(b"incomplete: changed 32776 closed\n", fault="export-mode")
+        self.assertEqual(self.dest.read_bytes(), self.raw)
+        self.assertEqual(self.dest.stat().st_mode & 0o7777, 0o640)
 
     def test_occupied(self):
         self.dest.write_bytes(b"keep")
@@ -72,7 +203,7 @@ class Export(unittest.TestCase):
         self.addCleanup(os.close, slave)
         env = dict(AE7_CASE=fault, LD_PRELOAD=str(ROOT / "build/sound.so"),
                    AE7_ROOT=str(self.folder))
-        with subprocess.Popen([self.binary, "export-fixture"], cwd=self.root, env=env,
+        with subprocess.Popen([self.binary, self.command], cwd=self.root, env=env,
                               stdin=slave, stdout=stdout, stderr=subprocess.PIPE,
                               umask=mask, preexec_fn=terminal) as child:
             try:
@@ -80,19 +211,24 @@ class Export(unittest.TestCase):
                 if not select.select([master], [], [], 0)[0]:
                     self.fail(child.communicate(timeout=1))
                 prompt = os.read(master, 1024)
-                match = re.fullmatch(rb"synthetic S32_LE 48000 stereo 2 frames dry private-marker/take.raw (SAVE [a-f0-9]{16})\r?\n", prompt)
+                match = re.fullmatch(re.escape(self.summary)
+                                     + rb" private-marker/take\.raw (SAVE [a-f0-9]{16})\r?\n", prompt)
                 self.assertIsNotNone(match, prompt)
                 self.assertFalse(self.dest.exists())
                 if change:
                     change()
-                os.write(master, answer if answer is not None else match[1]+b"\n")
+                if answer == "signal":
+                    child.send_signal(signal.SIGINT)
+                elif answer != "expire":
+                    os.write(master, answer if answer is not None else match[1]+b"\n")
                 out, err = child.communicate(timeout=5)
             finally:
                 if child.poll() is None:
                     child.kill()
                     child.wait(timeout=2)
         self.assertEqual((child.returncode, out if out is not None else b"", err), (int(bool(error)),
-                         b"" if error else b"complete 16 closed\n", error))
+                         b"" if error else f"complete {len(self.raw)} closed\n".encode(), error))
+        return match[1]+b"\n"
 
     def test_dry(self):
         self.trial()

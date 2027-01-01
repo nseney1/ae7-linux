@@ -1,0 +1,75 @@
+// Two-pass, attenuation-only comparison of generated 48 kHz S16 stereo.
+// Every candidate must match the independently rounded reference. No
+// automatic normalization, retrial, playback, export or protective claim.
+@derive(std.Json)
+struct TargetTrial {
+    target_lkfs: f64
+    limit_fs: f64
+    before: Reading
+    after: Option<Reading> = .None
+    requested_db: Option<f64> = .None
+    error_lu: Option<f64> = .None
+    sample_peak: Option<f64> = .None
+    estimated_peak: Option<f64> = .None
+    verified: u64 = 0
+    qualified: bool = false
+    reason: str = "unqualified allowance"
+}
+
+priv fn target_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() != 5 || args[4] != "observe" { fail Error { message: "invalid trial" } }
+    let target = number(args[2], "target")?
+    let limit = number(args[3], "limit")?
+    if target < -120.0 || target > 0.0 || limit <= 0.0 || limit > 1.0 {
+        fail Error { message: "invalid trial" }
+    }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let parts = ["analyze", "pcm", "source", "48000", "S16_LE", args[1].clone()]
+    let source = analysis_source(parts, token.fd)?
+    let initial = meter_segment(source, 48000, token.fd, false)?
+    let out = TargetTrial { target_lkfs: target, limit_fs: limit, before: initial.integrated }
+    let .Some(level) = out.before.value else {
+        out.reason = if source.frames < 19200 { "too short" } else if source.peak == 0 { "silence" }
+                     else { out.before.reason.clone() }
+        check_cancel(token.fd)?
+        return std.json.encode(out)
+    }
+    let db = target-level
+    out.requested_db = .Some(db)
+    if db > 0.0 {
+        out.reason = "gain increase"
+        check_cancel(token.fd)?
+        return std.json.encode(out)
+    }
+    parts[2] = "oracle"
+    let reference = analysis_source(parts, token.fd)?
+    let factor = std.f64.pow(10.0, db/20.0)
+    let rounded = Program { frames: source.frames, source_format: "S16_LE",
+                          narrow: Vec.with_capacity<i16>(2*source.frames) }
+    let state: u64 = 0
+    for i in 0..(2*source.frames) {
+        if i%4096 == 0 { check_cancel(token.fd)? }
+        let y = source.narrow[i].to_f64()*factor
+        let word = final_count(y, 32768, false, mut state)?.to_i16()
+        if word != reference.narrow[i] { fail Error { message: "word mismatch" } }
+        rounded.narrow.push(word)
+    }
+    out.verified = source.frames
+    let measured = meter_segment(rounded, 48000, token.fd, false)?
+    if measured.integrated.value is .Some(value) {
+        out.error_lu = .Some(value-target)
+    } else {
+        out.reason = "no final reading"
+    }
+    out.after = .Some(measured.integrated)
+    let peaks = reconstruct(rounded, 4, token.fd)?
+    let sample = std.num.max(peaks.sample_peak, peaks.right_sample_peak)
+    let estimate = std.num.max(peaks.peak, peaks.right_peak)
+    out.sample_peak = .Some(sample)
+    out.estimated_peak = .Some(estimate)
+    if sample > limit { out.reason = "integer overshoot" }
+    else if estimate > limit { out.reason = "reconstructed overshoot" }
+    check_cancel(token.fd)?
+    std.json.encode(out)
+}

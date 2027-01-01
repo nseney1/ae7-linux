@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from quality_build import build
+from quality_build import ROOT, build
 from peak_reference import peak_interval
 
 FACTORS = {44100: 8, 48000: 4, 88200: 4, 96000: 2}
@@ -54,6 +54,17 @@ class Peaks(unittest.TestCase):
                                  str(len(samples))], capture_output=True, timeout=8)
         self.assertEqual((result.returncode, result.stderr), (0, b""))
         return json.loads(result.stdout)
+
+    def test_interrupt_during_reconstruction(self):
+        source = self.root / "partial"
+        raw = bytes(4097*8)
+        source.write_bytes(raw)
+        env = dict(LD_PRELOAD=str(ROOT/"build/analysis_io.so"), ANALYSIS_FAULT="calculation")
+        r = subprocess.run([self.binary, "analyze", "pcm", source, "44100", "S32_LE", "4097"],
+                           cwd=self.root, env=env, capture_output=True, timeout=5,
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stderr, r.stdout), (1, b"", b""))
+        self.assertEqual(source.read_bytes(), raw)
 
     def test_phase_offset_at_end(self):
         # A quarter-rate cosine offset half a sample, ending at its high pair.

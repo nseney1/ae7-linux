@@ -7,6 +7,13 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def prefix(name, marker):
+    source = (ROOT / f"tests/{name}.blood.in").read_text()
+    if source.count(marker) != 1:
+        raise ValueError(f"review the {name} fixture before sharing")
+    return source.partition(marker)[0]
+
+
 def build(root, name):
     shutil.copytree(ROOT / "src", root / "src")
     shutil.copyfile(ROOT / "build/version.blood", root / "src/version.blood")
@@ -15,12 +22,27 @@ def build(root, name):
     if not entry:
         raise ValueError("review the program entry point")
     body = (ROOT / f"tests/{name}.blood.in").read_text()
+    if name == "dynamics":
+        body = (ROOT / "tests/lookahead.blood.in").read_text() + body
     if name == "loudness":
-        # Include the same bounded stereo converter, without its test CLI.
-        shared, marker, _ = (ROOT / "tests/resample.blood.in").read_text().partition("priv fn conversion(")
-        if not marker:
-            raise ValueError("review the test converter entry point")
-        body = shared + body
+        # A second reading follows rounding, without any export interface.
+        body = (prefix("resample", "priv fn conversion(")
+                + prefix("peaks", "priv fn peak_trial(")
+                + prefix("dynamics", "priv fn static_change(")
+                + (ROOT / "tests/quantize.blood.in").read_text()
+                + (ROOT / "tests/target.blood.in").read_text() + body)
+    if name == "export":
+        # Share the typed plan and the byte-preserving integer renderer.
+        body = prefix("render", "priv fn extent(") + body
+        body = (ROOT / "tests/quantize.blood.in").read_text() + body
+    if name == "render":
+        # The file sink includes none of the processing stages.
+        body = (prefix("filter", "priv fn filter_trial(")
+                + prefix("dynamics", "priv fn trial(")
+                + prefix("resample", "priv fn conversion(")
+                + prefix("peaks", "priv fn peak_trial(")
+                + (ROOT / "tests/quantize.blood.in").read_text()
+                + (ROOT / "tests/chain.blood.in").read_text() + body)
     main.write_text(original + body)
     manifest = (ROOT / "package.blood").read_text()
     (root / "package.blood").write_text(manifest.replace('libs: ["asound"]', 'libs: []'))

@@ -1,8 +1,47 @@
-// Only this original two-frame dry fixture can reach the test file sink.
+// Test-only private output for one fixed, regenerable stereo pattern.
+// Both entry points use the same integer packing as the memory reference.
 // The quantizer experiment has no sink or implicit activation.
-priv fn fixture_word(mut state: u64) -> f64 {
-    state = (state * 48271) % 2147483647
-    state.to_f64() / 2147483647.0
+extern service ConsentPoll {
+    fn wait(@ptr mut fds: [PollFd], count: u64, timeout: i32) -> i32 fails { std.os.Errno } = "poll"
+}
+
+@derive(Eq)
+struct PlanSnapshot { data: str, stamp: std.sys.Stat }
+
+priv fn snapshot_plan() -> PlanSnapshot needs { std.sys.Fs } fails { Error } {
+    let path = "private-plan"
+    try {
+        let st = std.sys.Fs.stat(path)?
+        if st.kind != .File || st.len == 0 || st.len > 1024 {
+            fail Error { message: "not created: invalid plan" }
+        }
+        let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move file)?
+        if std.sys.Fs.stat_fd(file)? != st { fail Error { message: "not created: invalid plan" } }
+        let data = std.sys.Fs.read_exact_at(file, 0, st.len)?.to_str()?
+        if std.sys.Fs.stat_fd(file)? != st || std.sys.Fs.stat(path)? != st {
+            fail Error { message: "not created: invalid plan" }
+        }
+        PlanSnapshot { data, stamp: st }
+    } catch {
+        std.sys.IoError { .. } => fail Error { message: "not created: invalid plan" },
+        std.Malformed { .. } => fail Error { message: "not created: invalid plan" },
+        _ => ?
+    }
+}
+
+priv fn original_pattern(src: Program, cancel: i32) needs { Interrupt } fails { Error } {
+    let narrow = src.source_format == "S16_LE"
+    let rail: i64 = if narrow { 32768 } else { 2147483648 }
+    let unit: i64 = if src.source_format == "S24_IN32_LE" { 256 } else { 1 }
+    for i in 0..src.frames {
+        if i % 4096 == 0 { check_cancel(cancel)? }
+        let l = if narrow { src.narrow[2*i].to_i64() } else { src.wide[2*i].to_i64() }
+        let r = if narrow { src.narrow[2*i+1].to_i64() } else { src.wide[2*i+1].to_i64() }
+        if (i == 0 && (l != -rail || r != rail-unit)) || (i != 0 && (l != unit || r != -unit)) {
+            fail Error { message: "not created: wrong fixture" }
+        }
+    }
 }
 
 priv fn fixture_round(args: [str]) -> str fails { Error } {
@@ -37,28 +76,31 @@ priv fn round_block(args: [str], dither: bool, mut states: [u64]) -> str fails {
     let result = ""
     for i in 0..args.len() {
         let x = std.num.parse_f64(args[i]) catch { std.Malformed { .. } => fail Error { message: "range" } }
-        if !x.is_finite() { fail Error { message: "range" } }
-        if dither {
-            if x < -32766.5 || x > 32765.5 { fail Error { message: "range" } }
-            let side = i % 2
-            let a = fixture_word(mut states[side])
-            let b = fixture_word(mut states[side])
-            x = x + (a - b)
-        }
-        let rounded = x.round_ties_even()
-        if rounded < -32768.0 || rounded > 32767.0 { fail Error { message: "range" } }
-        result.push("${rounded.to_i64()} ")
+        let rounded = final_count(x, 32768, dither, mut states[i%2])?
+        result.push("$rounded ")
     }
     result
 }
 
-priv fn agree() needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { Error } {
+priv fn agree(summary: str, cancel: i32)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Stdio, ConsentPoll, Interrupt } fails { Error } {
     if !std.sys.Stdio.is_tty(0) { fail Error { message: "not created: terminal required" } }
     try {
-        let tty = std.os.open("/dev/tty", std.os.O_RDWR, 0)?
+        // Linux O_NONBLOCK. A readiness race cannot hang the fixture.
+        let tty = std.os.open("/dev/tty", std.os.O_RDWR | 0o4000, 0)?
         defer std.sys.Fs.close(move tty)?
         let answer = "SAVE ${std.enc.hex_str(std.sys.Random.bytes(8)?)}\n"
-        std.sys.Fs.write_all(tty, "synthetic S32_LE 48000 stereo 2 frames dry private-marker/take.raw $answer")?
+        std.sys.Fs.write_all(tty, "$summary private-marker/take.raw $answer")?
+        let polls = [PollFd { fd: tty.borrow().raw_fd(), events: 1, revents: 0 },
+                     PollFd { fd: cancel, events: 1, revents: 0 }]
+        let ready = ConsentPoll.wait(mut polls, 2, 2000)?
+        check_cancel(cancel) catch {
+            Error { .. } => fail Error { message: "not created: canceled" }
+        }
+        if ready == 0 { fail Error { message: "not created: expired" } }
+        if polls[0].revents != 1 || polls[1].revents != 0 {
+            fail Error { message: "not created: canceled" }
+        }
         let bytes: [u8; 64] = [0; 64]
         let n = std.os.Libc.read(tty.borrow().raw_fd(), mut bytes)?
         if n != answer.len().to_i64() || std.bytes.common_prefix_len(bytes, answer) != answer.len() {
@@ -81,18 +123,22 @@ priv fn parent_matches(dir: std.os.Fd, dest: Destination) -> bool
         std.sys.stat_uid(st) == FileOwner.uid() && (current.mode & 0o7777) == 0o700
 }
 
-priv fn deliver(move fd: std.os.Fd, dir: std.os.Fd, dest: Destination, bytes: [u8]) -> str
-    needs { std.sys.Fs, std.os.Libc, FileOwner } fails { Error } {
+priv fn deliver(move fd: std.os.Fd, dir: std.os.Fd, dest: Destination, bytes: [u8], cancel: i32) -> str
+    needs { std.sys.Fs, std.os.Libc, FileOwner, Interrupt } fails { Error } {
     let accepted: u64 = 0
     let stage = "permission"
     let outcome = try {
         verify_private(fd, "fixture")?
         stage = "write"
         while accepted < bytes.len() {
-            let count = std.os.Libc.write(fd.borrow().raw_fd(), bytes[accepted..bytes.len()]) catch {
+            stage = "interrupted"
+            check_cancel(cancel)?
+            stage = "write"
+            let end = std.num.min(bytes.len(), accepted + 65536)
+            let count = std.os.Libc.write(fd.borrow().raw_fd(), bytes[accepted..end]) catch {
                 std.os.Errno { .. } => fail Error { message: "write" }
             }
-            if count <= 0 || count.to_u64() > bytes.len() - accepted { fail Error { message: "short write" } }
+            if count <= 0 || count.to_u64() > end - accepted { fail Error { message: "short write" } }
             accepted = accepted + count.to_u64()
         }
         stage = "sync"
@@ -118,7 +164,7 @@ priv fn deliver(move fd: std.os.Fd, dir: std.os.Fd, dest: Destination, bytes: [u
     fail Error { message: "incomplete: $stage $accepted $closure" }
 }
 
-priv fn dry_fixture() -> str needs { std.os.Libc, FileOwner, std.sys.Fs, std.sys.Random, std.sys.Stdio, Interrupt }
+priv fn dry_fixture(command: str) -> str needs { ConsentPoll, std.os.Libc, FileOwner, std.sys.Fs, std.sys.Random, std.sys.Stdio, Interrupt }
     fails { Error } {
     let dest = destination("private-marker/take.raw") catch {
         Error { .. } => fail Error { message: "not created: occupied or invalid destination" }
@@ -126,7 +172,7 @@ priv fn dry_fixture() -> str needs { std.os.Libc, FileOwner, std.sys.Fs, std.sys
     let dir = std.os.open(dest.directory, 0x200000 | 0x10000 | 0x20000, 0) catch {
         std.os.Errno { .. } => fail Error { message: "not created: private parent required" }
     }
-    let outcome = try dry_in_directory(dir, dest)
+    let outcome = try dry_in_directory(dir, dest, command)
     let closed = try std.sys.Fs.close(move dir)
     let report = match outcome { .Ok(text) => text.clone(), .Err(e) => "${e.message}\n" }
     if closed is .Err(_) { report.push("directory close failed\n") }
@@ -136,34 +182,59 @@ priv fn dry_fixture() -> str needs { std.os.Libc, FileOwner, std.sys.Fs, std.sys
     report
 }
 
-priv fn dry_in_directory(dir: std.os.Fd, dest: Destination) -> str
-    needs { std.os.Libc, FileOwner, std.sys.Fs, std.sys.Random, std.sys.Stdio, Interrupt }
+priv fn prepare_dry(dir: std.os.Fd, dest: Destination, command: str, cancel: i32) -> str
+    needs { ConsentPoll, std.os.Libc, FileOwner, std.sys.Fs, std.sys.Random, std.sys.Stdio, Interrupt }
     fails { Error } {
     if !parent_matches(dir, dest) { fail Error { message: "not created: private parent required" } }
-    let src = selected_material("source", "S32_LE", "2", 48000)?
-    let known = [-2147483648i64, 2147483647, 1, -1]
-    let frozen = Vec.with_capacity<u8>(16)
-    for i in 0..4 {
-        let x = src.wide[i].to_i64()
-        if x != known[i] { fail Error { message: "not created: wrong fixture" } }
-        frozen.push_u32_le((if x < 0 { x + 4294967296 } else { x }).to_u32())
+    let bound: Option<PlanSnapshot> = .None
+    let rate = "48000"
+    let format = "S32_LE"
+    let count = "2"
+    if command != "export-fixture" {
+        let snapshot = snapshot_plan()?
+        let spec = parse_fixture(snapshot.data, "private-fixture") catch {
+            Error { .. } => fail Error { message: "not created: invalid plan" }
+        }
+        rate = "${spec.rate_hz}"
+        format = spec.format.clone()
+        count = "${spec.frames}"
+        bound = .Some(snapshot)
     }
-    agree()?
-    if !parent_matches(dir, dest) || (try verify_program(src)) is .Err(_) {
+    let request = ["analyze", "pcm", "source", rate.clone(), format.clone(), count.clone()]
+    let src = analysis_source(request, cancel) catch {
+        Error { .. } => fail Error { message: "not created: invalid source" }
+    }
+    original_pattern(src, cancel)?
+    let frozen = bypass(src, cancel)?
+    let summary = if command == "export-fixture" { "synthetic S32_LE 48000 stereo 2 frames dry" }
+                  else { "synthetic $format $rate FL FR $count frames dry ${frozen.len()} bytes" }
+    check_cancel(cancel)?
+    if command == "preview-plan" { return "$summary\n" }
+    agree(summary, cancel)?
+    if bound is .Some(prior) {
+        let fresh = snapshot_plan() catch {
+            Error { .. } => fail Error { message: "not created: changed" }
+        }
+        if prior != fresh { fail Error { message: "not created: changed" } }
+    }
+    if (try verify_program(src)) is .Err(_) || !parent_matches(dir, dest) ||
+       (try check_destination(dest)) is .Err(_) {
         fail Error { message: "not created: changed" }
     }
-    // As with finite recordings, settle the file and retain any pending
-    // signal in the report once exclusive creation has begun.
-    let token = cancellation()?
-    let result = try {
-        check_cancel(token.fd) catch {
-            Error { .. } => fail Error { message: "not created: canceled" }
-        }
-        let fd = std.os.openat(dir, dest.leaf, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | 0x20000, 0o600) catch {
-            std.os.Errno { .. } => fail Error { message: "not created: exclusive" }
-        }
-        deliver(move fd, dir, dest, frozen)?
+    check_cancel(cancel) catch {
+        Error { .. } => fail Error { message: "not created: canceled" }
     }
+    let fd = std.os.openat(dir, dest.leaf, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | 0x20000, 0o600) catch {
+        std.os.Errno { .. } => fail Error { message: "not created: exclusive" }
+    }
+    deliver(move fd, dir, dest, frozen, cancel)?
+}
+
+priv fn dry_in_directory(dir: std.os.Fd, dest: Destination, command: str) -> str
+    needs { ConsentPoll, std.os.Libc, FileOwner, std.sys.Fs, std.sys.Random, std.sys.Stdio, Interrupt }
+    fails { Error } {
+    let token = cancellation()?
+    let result = try prepare_dry(dir, dest, command, token.fd)
     let pending = try check_cancel(token.fd)
     let cleanup = try end_cancel(token)
     let report = match result { .Ok(text) => text.clone(), .Err(e) => "${e.message}\n" }
@@ -176,11 +247,11 @@ priv fn dry_in_directory(dir: std.os.Fd, dest: Destination) -> str
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, FileOwner, Interrupt } {
+    provide { std.sys.Host, std.os.Libc, FileOwner, Interrupt, ConsentPoll } {
         let args = std.os.args()
         try {
-            if args.len() == 1 && args[0] == "export-fixture" {
-                let report = dry_fixture()?
+            if args.len() == 1 && (args[0] == "export-fixture" || args[0] == "save-plan" || args[0] == "preview-plan") {
+                let report = dry_fixture(args[0])?
                 std.sys.Stdio.write_out_no_sigpipe(report) catch {
                     std.sys.IoError { .. } => fail Error { message: "${report}output failed" }
                 }

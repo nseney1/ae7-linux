@@ -41,11 +41,15 @@ Validate the interpolation filter, gain compensation, boundary history and final
 
 For example, consider two adjacent S16 samples of 16384 surrounded by zeros. The stored peak is 0.5 of full scale. Ideal sinc interpolation gives 2/π, about 0.636620, halfway between them. A short experimental filter gave about 0.634098 on this example. Even rounding 16383.5 to 16384 in the last step can take that ideal peak across a proposed limit of 0.636610. These fractions illustrate a calculation. They give no listening recommendation or general safety margin.
 
+In one [in-memory test](../performance.md#in-memory-rendering) on 2027-01-01 UTC, the right channel of a generated stereo signal peaked at 0.176910 after the final rounding step and at 0.182368 on a finite reconstruction grid. The test rechecked the original words even when changing one bit made no difference to the reduced-precision result. Any change to the original, settings or output invalidates that comparison. No processed file or live command is available.
+
 ## Normalization
 
 Static normalization applies a common gain. Relative dynamics are preserved while the path stays linear and has headroom. Album normalization uses one gain across tracks to retain intentional contrasts. Track normalization can change the balance between tracks. [EBU R 128](https://tech.ebu.ch/publications/r128) uses −23 LUFS in a broadcast context. It sets no listening level for headphones.
 
 **Worked example for analysis only.** An excerpt measures −30 LUFS with a peak of −2 dBTP. Trying to reach −23 LUFS would request +7 dB. The projected true peak is +5 dBTP. Stop and report the conflict. A lower target, an explicit smaller gain and deliberate limiting are different user decisions. Do not apply a boost or silently enable another processor. Re-measure the delivered result because gating, coding and nonlinear stages can change it.
+
+A [two-pass test](../performance.md#two-pass-comparison) in the source tree used a deliberately low numerical target to exercise the gate. Five of fourteen blocks remained above the thresholds after rounding. A request for −68 LKFS gave −65.476 LKFS. Two final frames beyond the last complete loudness block in another test exceeded a proposed reconstructed peak limit. Check the entire result even when the integrated reading covers only complete windows. These are generated signals and experimental measurements.
 
 ## Compression
 
@@ -56,6 +60,12 @@ A downward compressor reduces gain above a threshold. In an ideal hard-knee stea
 * Multiband processing adds crossover and recombination behavior. Measure the summed response, phase and latency with all bands neutral before changing one band.
 
 [Giannoulis, Massberg and Reiss](https://aes.org/publications/elibrary-page/?id=16354) compare compressor designs. The driver’s Smart Volume labels do not identify any particular detector or transfer curve. Evaluate a card setting with stepped levels and bursts before drawing that conclusion.
+
+On 2027-01-01 UTC a synthetic test applied one changing multiplier to both channels. A 50 Hz signal on the left caused 900 and 1100 Hz sidebands around a quieter 1000 Hz tone on the right. Both channels received the same gain at each instant. That still changed the quieter signal. A separate test of an instantaneous curve produced a 600 Hz component from a 15800 Hz tone sampled at 48 kHz. Evaluating the analytic stimulus more densely reduced that component by different amounts. Neither test evaluates a listener or an AE-7 processor.
+
+## Lookahead
+
+At 96 kHz, seeing 5 ms ahead means delaying by 480 frames and checking 481 values including the current frame. In one [offline comparison](../performance.md#lookahead-cost) the method with the fewest comparisons on a descending burst still required up to 480 in one update. The bounded method needed at most four per update at higher total cost. Both agreed on every maximum. Neither calculation determines how to change gain or what happens between samples.
 
 ## Limiting
 

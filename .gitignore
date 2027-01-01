@@ -1,0 +1,31 @@
+/build/
+__pycache__/
+/.venv/
+/.pytest_cache/
+*.py[cod]
+*.deb
+*.ko
+*.o
+*.so
+/core
+/core.*
+
+# Private local configuration and credentials
+/.aws/
+/.agents/
+/.codex/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Measurements, imported audio, saved profiles and reviews
+/private/
+*.pcm
+*.raw
+*.wav
+*.flac
+*.spdif
+*.pt
+*.pth

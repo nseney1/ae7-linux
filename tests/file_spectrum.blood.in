@@ -1,0 +1,163 @@
+// Generated signed PCM only. Report one integral, never a per-bin trace.
+@derive(std.Json)
+struct BandReport {
+    method: str
+    qualified: bool = false
+    slot: str
+    rate_hz: u64
+    format: str
+    frames: u64
+    edge_hz: Vec<u64>
+    edge_cycles: Vec<f64>
+    length: u64
+    size: u64
+    padding: u64
+    window: str = "periodic Hann"
+    origin: u64 = 0
+    hop: u64
+    detrend: bool = false
+    windows: u64
+    ignored: u64
+    averaging: str = "linear power"
+    units: str = "FS^2"
+    spacing_hz: f64
+    spacing_cycles: f64
+    enbw_hz: f64 = 0.0
+    power: f64 = 0.0
+    band_power: f64 = 0.0
+    state: str = "silence"
+}
+
+priv fn decimal_band(arg: str) -> u64 fails { Error } {
+    let n = std.num.parse_u64(arg) ?? 0
+    if "$n" != arg { fail Error { message: "invalid number" } }
+    n
+}
+
+priv fn band_request(args: [str]) -> BandReport fails { Error } {
+    if args.len() != 14 || args[6] != "band" || (args[7] != "FL" && args[7] != "FR") ||
+       (args[13] != "direct" && args[13] != "radix2") {
+        fail Error { message: "invalid band request" }
+    }
+    let rate = decimal_band(args[3])?
+    let frames = decimal_band(args[5])?
+    let low = decimal_band(args[8])?
+    let high = decimal_band(args[9])?
+    let length = decimal_band(args[10])?
+    let size = decimal_band(args[11])?
+    let hop = decimal_band(args[12])?
+    if rate == 0 || rate > 96000 || frames > 10*rate || frames < length ||
+       low >= high || high > rate/2 || length < 16 || length > size || size > 4096 ||
+       (size & (size-1)) != 0 || size > 4*length || hop < (length+3)/4 || hop > length {
+        fail Error { message: "invalid band dimensions" }
+    }
+    let count = 1+(frames-length)/hop
+    if count * length * (size/2+1) > 134217728 {
+        fail Error { message: "transform budget exceeded" }
+    }
+    BandReport {
+        method: args[13].clone(), slot: args[7].clone(), rate_hz: rate, format: args[4].clone(), frames,
+        edge_hz: [low, high], edge_cycles: [low.to_f64()/rate.to_f64(), high.to_f64()/rate.to_f64()],
+        length, size, padding: size-length, hop, windows: count, ignored: (frames-length)%hop,
+        spacing_hz: rate.to_f64()/size.to_f64(), spacing_cycles: 1.0/size.to_f64()
+    }
+}
+
+priv fn direct_band(weighted: [f64], k: u64, cosine: [f64], sine: [f64]) -> f64 {
+    let real = 0.0
+    let imag = 0.0
+    for n in 0..weighted.len() {
+        let index = (n*k) % cosine.len()
+        real = real + weighted[n]*cosine[index]
+        imag = imag + weighted[n]*sine[index]
+    }
+    real*real + imag*imag
+}
+
+// Clipped cell edges in units of 1/(2K) Hz. Both endpoint cells have half width.
+priv fn cell_share(k: u64, size: u64, rate: u64, low: u64, high: u64) -> f64 {
+    let first = if k == 0 { 0u64 } else { (2*k-1)*rate }
+    let last = std.num.min(2*k+1, size)*rate
+    let a = std.num.max(first, 2*size*low)
+    let b = std.num.min(last, 2*size*high)
+    if a < b { (b-a).to_f64()/(last-first).to_f64() } else { 0.0 }
+}
+
+priv fn band_trial(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, Interrupt } fails { Error } {
+    let report = band_request(args)?
+    check_analysis_path()?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let source = analysis_source(args[0..6], token.fd)?
+    let narrow = source.source_format == "S16_LE"
+    let side: u64 = if report.slot == "FL" { 0 } else { 1 }
+    let length = report.length
+    let size = report.size
+    let window = Vec.with_capacity<f64>(length)
+    let gain = 0.0
+    let norm = 0.0
+    for n in 0..length {
+        let weight = 0.5 - 0.5*(std.f64.TAU*n.to_f64()/length.to_f64()).cos()
+        window.push(weight)
+        gain = gain + weight
+        norm = norm + weight*weight
+    }
+    report.enbw_hz = report.rate_hz.to_f64()*norm/(gain*gain)
+    let cosine = Vec.with_capacity<f64>(size)
+    let sine = Vec.with_capacity<f64>(size)
+    for j in 0..size {
+        let angle = std.f64.TAU*j.to_f64()/size.to_f64()
+        cosine.push(angle.cos())
+        sine.push(-angle.sin())
+    }
+    let direct = report.method == "direct"
+    let weighted = Vec.filled<f64>(if direct { length } else { size }, 0.0)
+    let imag = Vec.filled<f64>(if direct { 0u64 } else { size }, 0.0)
+    let sums = Vec.filled<f64>(size/2+1, 0.0)
+    let nonzero = false
+    for i in 0..report.windows {
+        check_cancel(token.fd)?
+        let start = i*report.hop
+        for n in 0..length {
+            let j = 2*(start+n)+side
+            let x = if narrow { source.narrow[j].to_f64()/32768.0 }
+                    else { source.wide[j].to_f64()/2147483648.0 }
+            if x != 0.0 { nonzero = true }
+            weighted[n] = x*window[n]
+        }
+        if direct {
+            for k in 0..sums.len() {
+                if k % 128 == 0 { check_cancel(token.fd)? }
+                sums[k] = sums[k] + direct_band(weighted, k, cosine, sine)
+            }
+        } else {
+            for j in length..size { weighted[j] = 0.0 }
+            for j in 0..size { imag[j] = 0.0 }
+            radix2(mut weighted, mut imag, cosine, sine)
+            for k in 0..sums.len() {
+                sums[k] = sums[k] + (weighted[k]*weighted[k] + imag[k]*imag[k])
+            }
+        }
+    }
+    for k in 0..sums.len() {
+        let factor = if k == 0 || 2*k == size { 1.0 } else { 2.0 }
+        let power = factor*sums[k]/(report.windows.to_f64()*norm*size.to_f64())
+        let share = cell_share(k, size, report.rate_hz, report.edge_hz[0], report.edge_hz[1])
+        report.power = report.power + power
+        report.band_power = report.band_power + power*share
+    }
+    if report.power > 0.0 { report.state = "signal" }
+    else if nonzero { report.state = "window-null" }
+    let line = std.json.encode(report)
+    if line.len() >= 4096 { fail Error { message: "trial summary too large" } }
+    check_cancel(token.fd)?
+    line
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let .Ok(line) = try band_trial(std.os.args()) else { return 1 }
+        let .Ok(_) = try std.sys.Stdio.write_out_no_sigpipe("$line\n") else { return 1 }
+        0
+    }
+}

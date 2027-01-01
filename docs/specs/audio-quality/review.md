@@ -6,7 +6,17 @@
 
 The [run record](evidence.md) applies to the later working tree at `d7a0078`. Independent subprocess review reproduced a filename collision after invalid UTF-8 replacement and an uninterruptible full stdout pipe. The analyzer now checks original argument bytes before lookup and restores the signal mask before output. Both regressions have public tests. The same review found exact agreement for generated full-length inputs across all three formats. The native one-period cancellation requirement still fails in duplex simulation. No live line of evidence changed.
 
+The [trace comparison](analysis-grid.md#isolated-reads-and-output-failure) accepted both premature output and missing cancellation reads in replay. The strengthened replay checks the order and extent of every chunk and records signal mask changes. The expanded namespace check includes the long and short cases and failures at the final sample. An independent partial sink check confirms the need to discard failed output even if it parses.
+
 The [continuous reference](peak-budget.md) exposed a larger miss than the original finite grid, and the post-rounding comparison caught the test harness using a fixed 4× factor. Review checked the derivative, infinite tails, midpoint arithmetic, work limit and analytic controls. A polarity comment now covers both signs of the centered spectrum. The [one-period experiment](evidence.md#one-period-trial) reproduces the native failure and demonstrates a possible correction only in a linked test build. Keep the cost increase, original queue disclosure gap and unqualified routes in the decision.
+
+The [full-length check](ideal.md#independent-full-length-maximum) adds a constructive maximum and exposes a 12.145832 dB discrepancy on one ten-second sequence. Check the actual binary weights and multiplier table, both slot scales and the complete output including extrema beyond the file. The finite result agrees with direct convolution of the chosen taps. The models disagree, so a small calculation error cannot select a protective allowance.
+
+A finite frequency list can miss a stopband peak even with accurate direct sums. A [narrow test perturbation](response.md) at 1.25 times the smaller Nyquist escaped that list. The conditional bound and an independent direct sum now reject the changed filter. The bound depends on actual arithmetic and finite taps. Any change to either needs another check.
+
+A missing last hop and a zero Hann weight can each hide a real sample. The [signed-file trial](file-spectrum.md) reports coverage and the zero-weight case separately. It checks adjacent cells to both endpoints and compares against time energy and a full transform. The minimum one-window workload remains an uncertain CPU comparison. Never infer tone amplitude, equipment response or spectrum-retention authority from one integral.
+
+Discarding the last partial block or keeping only one block of overlap loses real output. The [convolution test](convolution.md) includes M greater than B, one-count changes in both channels and a complete ten-second body with a separate tail. The CPU crossover in this experiment does not justify a universal length rule. At 2049 taps even a large CPU saving came with a peak memory regression.
 
 Follow-up at `b264509` on 2027-01-01 UTC separated [reconstruction uncertainty](band-model.md) from numerical error. The unequal-channel timing case reversed the favorable initial screening result. [Linked duplex cases](duplex.md) now distinguish possible ring occupancy from cumulative counts and unknown downstream delay. The trial stops before its peer in additional cases. The price of those checks rose as periods shortened. The native loop, qualification and physical evidence have not changed.
 
@@ -22,13 +32,31 @@ The [six-channel trial](bass.md) shows that an exact digital sum still permits o
 
 The [changing echo experiment](echo.md) exposed a blocked report on SIGINT, degradation on clipping, a path outside the fitted delays and contamination from updating during overlap. Known labels and generated clocks are essential to the favorable result. No clean reference or raw microphone input was acquired from the owner.
 
+The [blind overlap trial](overlap.md) hides reference labels until after adaptation. A path change and a wanted signal produced the same two observed channels. The rule trained on both. Reject it even if its error after the path change is small. A reference available only to the scorer cannot inform an online decision.
+
+A zero-length frame in a well-formed packet passed the original reference check. The [loss comparison](seek.md) now requires its exact declared position and checks unaffected regions. Full duration did not guarantee the original samples, even after an apparently successful seek. Keep the per-decoder evidence and the four encoder precision failures.
+
 The [bounded worker trial](batches.md) checks guard positions and owner and process clocks together. Every pooled comparison spent additional CPU and reached a higher maximum peak RSS. Even a lower group median can hide a higher p99. A threshold on concurrent jobs does not establish a limit on total runtime threads.
+
+The first [heap report](allocations.md) accepted a different target with matching counters. Require the executable path, build mode and size as well as a known-output replay, consistent site totals and direct subprocess checks. One automatic profiler invocation launched the target five times. Its elapsed time cannot stand in for a single analysis. Resident-memory observation also had a measurable cost.
+
+A plausible allocation saving had no measurable peak heap benefit. The [single-buffer test](reuse.md) now checks the actual allocation site before timing. A substitution had previously passed with correct totals. The trial kept the final short block and every tested refusal yet increased median paired CPU for both targets. Retain the original implementation.
 
 The [snapshot trial](snapshot.md) compared the same consumer on success and failure. Lower median CPU for a valid preview was consistent with a higher maximum peak RSS on the first invalid word. Keep both negative controls and the failed duplex tail check.
 
 Copying whole validated blocks delayed work on untouched pages but increased the cost of successful reads. The [follow-up](snapshot.md#copying-validated-blocks) included one frame either side of each boundary, an invalid final word and interruptions. Preserve the failed p95 check on the first invalid word even though memory stayed within the limit.
 
+A sign error may precede a raw marker in the same block. The [range trial](snapshot.md#signed-24-bit-range-and-carrier-order) still scanned that entire original block on a sign error. It matched the reference for both error orders. Its median CPU saving on preview could not establish the required reduction. Retain the first invalid word, the calculation interruption with a major fault and the unchanged control.
+
 A peak and a semantic comparison both missed changes in the [dry review cases](dry-review.md). Require the exact binding. The new checks run before simulated transfer and preserve primary and cleanup failures. Time waiting on the filesystem after negotiation remains unbounded. A stale response was initially accepted and the first challenge reached redirected output. The linked experiment now uses one temporary controlling terminal, rejects earlier responses and checks expiry across preparation, transfer and drain. This does not qualify human use.
+
+In the [linked recheck](dry-review.md#expiry-while-rechecking-files), the original fixture could read more data after expiry even though it accepted zero frames. The guarded trial avoids starting another chunk or plan. A three-byte short return still left 32765 bytes to finish the current exact read. Preserve this case and the added polling cost. Neither guard bounds a blocked filesystem operation.
+
+The debug build varied with its temporary directory, even where the code section matched. A [separate repeat](fixture-builds.md) compares every byte at a fixed path in independent namespaces before timing. Keep the ordinary builder's limitation, earlier failed comparisons and each build's costs visible. The repeated guards still increase CPU on selected workloads.
+
+The guard at the start of a chunk could still finish a read after expiry or revocation. A [trial checking retries](retries.md) avoided further reads after the injected boundary on both source and plan. It bounded repeated interruptions and preserved the submitted bytes on successful splits. Keep file latency, the remaining race and measured cost failures open.
+
+A zero energy field can conceal nonzero state. The [static filter checks](decay.md) now follow the existing 64-frame tail for two further samples and compare the full result to a separate rational calculation. The negative controls reject lost outputs of one and two subnormal units. No live filter or physical result follows.
 
 ## Carry forward the native reviews
 

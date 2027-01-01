@@ -8,7 +8,7 @@ import tempfile
 import time
 
 from authority import Authority
-from authority_build import bound, fresh
+from authority_build import bound, fresh, guarded, interruptible
 from build_receiver import build
 from period import candidate
 from quality_cost import TimedInvoke, build_messages, compare, sha, verify_stream
@@ -28,7 +28,7 @@ class DryCosts(TimedInvoke, Authority):
 
         def sample(side):
             self.binary = programs[side]
-            self.fresh = self.matched_terminal and side == "trial"
+            self.fresh = self.guarded or (self.matched_terminal and side == "trial")
             result = self.transfer(case=case, error=error, profile=True)
             if self.matched_terminal:
                 self.assertTrue(self.reviewed_graph)
@@ -77,7 +77,10 @@ class DryCosts(TimedInvoke, Authority):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=30)
-    parser.add_argument("--fresh", action="store_true", help="compare two bound builds with the same terminal setup")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fresh", action="store_true", help="compare two bound builds with the same terminal setup")
+    mode.add_argument("--guarded", action="store_true", help="check the permit during configured rereads")
+    mode.add_argument("--retries", action="store_true", help="compare chunk checks with checks before file retries")
     args = parser.parse_args()
     runs = args.runs
     if not 2 <= runs <= 100 or runs % 2:
@@ -87,16 +90,31 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         programs = {side: Path(tmp) / side for side in ("control", "trial")}
         with build_messages():
-            build(programs["control"], overlay=bound if args.fresh else candidate)
-            build(programs["trial"], overlay=fresh if args.fresh else bound)
+            control, trial = (bound, fresh) if args.fresh else (candidate, bound)
+            if args.guarded:
+                control, trial = fresh, guarded
+            if args.retries:
+                control, trial = guarded, interruptible
+            build(programs["control"], overlay=control)
+            build(programs["trial"], overlay=trial)
         p = DryCosts()
         try:
             p.setUp()
-            p.matched_terminal = args.fresh
+            p.guarded = args.guarded or args.retries
+            p.matched_terminal = args.fresh or p.guarded
             report = dict(binary={k: sha(v) for k, v in programs.items()}, kernel=platform.release(), fresh=args.fresh,
                           machine=platform.machine(), cpus=len(os.sched_getaffinity(0)),
                           start=time.time(), load=os.getloadavg())
+            if p.guarded:
+                report["guarded"] = True
+            if args.retries:
+                report["retries"] = True
             report.update(rows=p.comparisons(programs, runs), end=time.time(), end_load=os.getloadavg())
+            if args.retries:
+                p.assertEqual(report["binary"], {k: sha(v) for k, v in programs.items()})
+                for row in report["rows"]:
+                    for pair in row["warmup"]+row["observations"]:
+                        p.assertEqual(pair["control"]["polls"], pair["trial"]["polls"])
         finally:
             p.doCleanups()
     print(json.dumps(report, allow_nan=False))

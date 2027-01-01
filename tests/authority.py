@@ -10,7 +10,7 @@ import unittest
 
 from build_receiver import build
 from cli import Fixture
-from authority_build import fresh
+from authority_build import fresh, guarded, interruptible
 from consent import Respond
 
 
@@ -33,7 +33,9 @@ class Authority(Respond, Fixture):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.binary = Path(temp.name) / "linked"
-        build(cls.binary, overlay=fresh)
+        cls.chunk = Path(temp.name) / "guarded"
+        build(cls.binary, overlay=interruptible)
+        build(cls.chunk, overlay=guarded)
 
     def setUp(self):
         super().setUp()
@@ -68,6 +70,17 @@ class Authority(Respond, Fixture):
                    ALSA_CONFIG_PATH="/no/system/config")
         if profile:
             env["AE7_PROFILE"] = str(run / "memory")
+        if case == "after-recheck":
+            env.update(LD_PRELOAD=str(self.probe), AE7_CHECK_BODY=str(self.source),
+                       AE7_CHECK_PLAN=str(self.plan), AE7_CHECK_AT=str(self.check_at),
+                       AE7_CHECK_OFFSET=str(self.split_offset), AE7_CHECK_EINTR=str(self.interruptions),
+                       AE7_CHECK_FAULT=self.fault)
+            if self.check_cancel:
+                env["AE7_CHECK_CANCEL"] = "1"
+            if self.split_read:
+                env["AE7_CHECK_SPLIT"] = self.split_read
+            if self.check_event:
+                env["AE7_CHECK_EVENT"] = "1"
         result = self.invoke(self.args + (["--apply"] if apply else []), env, answer, reviewed, terminal, -1)
         if profile:
             self.profile = tuple(map(int, (run / "memory").read_text().split()))
@@ -115,6 +128,117 @@ class Authority(Respond, Fixture):
                     self.assertEqual(calls[0], (43, -11))
                     self.assertTrue(all(0 < req <= 43 and 0 < n <= req for req, n in calls[1:]))
                     self.assertEqual(sum(n for _, n in calls[1:]), 4097)
+
+    def enable_probe(self):
+        self.split_read, self.split_offset = "", 0
+        self.interruptions, self.fault = 0, ""
+        self.check_event, self.check_cancel, self.check_at = False, False, 0
+        self.probe = self.root / "recheck.so"
+        subprocess.run(["clang-19", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared",
+                        Path(__file__).with_name("recheck_io.c"), "-o", self.probe], check=True, timeout=30)
+
+    def check_reads(self, reads, error=""):
+        plan = self.plan.read_bytes()
+        result = self.transfer("after-recheck", error=error)
+        self.closed()
+        if error:
+            self.assertIn("(playback=0 capture=0)", result.stderr)
+            self.assertEqual(self.payload, b"")
+            self.assertEqual([s for s in self.streams if s.startswith("drop ")], ["drop playback frames=0"])
+            self.assertEqual(self.streams[-2], "drop playback frames=0")
+            self.assertFalse(any(s.startswith(("io ", "drain", "write")) for s in self.streams))
+        else:
+            self.assertEqual(self.payload, self.expected)
+        self.assertEqual([op for op in self.operations if op.startswith("read ")], reads)
+        self.assertEqual(self.source.read_bytes(), self.raw)
+        self.assertEqual(self.plan.read_bytes(), plan)
+
+    def split_cases(self):
+        reads = [("source", 0, 32768), ("source", 32768, 8), ("plan", 0, self.plan.stat().st_size)]
+        full = [f"read {name} {offset} {size}" for name, offset, size in reads]
+        for i, (self.split_read, self.split_offset, length) in enumerate(reads):
+            head = f"read {self.split_read} {self.split_offset}"
+            tail = f"read {self.split_read} {self.split_offset+3}"
+            yield full[:i], head, tail, length-3, full[i+1:]
+
+    def test_split_reread(self):
+        self.enable_probe()
+        trial = self.binary
+        for self.binary in (trial, self.chunk):
+            for before, head, tail, left, rest in self.split_cases():
+                for self.interruptions in (0, 1):
+                    self.check_at = len(before)+1
+                    for trigger, error in (("expire", "fixture permission expired"),
+                                           ("signal", "canceled by signal 2"),
+                                           ("mixer", "mixer event invalidated transfer")):
+                        with self.subTest(trial=self.binary == trial, part=head, trigger=trigger,
+                                          interrupted=self.interruptions):
+                            self.check_cancel = trigger == "signal"
+                            self.check_event = trigger == "mixer"
+                            reads = [head+" -4"]*self.interruptions + [head+" 3", tail+f" {left}"]
+                            self.check_reads(before + (reads[:1] if self.binary == trial else reads), error)
+
+    def test_progress_after_short_returns(self):
+        self.enable_probe()
+        trial = self.binary
+        for self.binary in (trial, self.chunk):
+            for before, head, tail, left, rest in self.split_cases():
+                for self.interruptions in (0, 1, 8):
+                    with self.subTest(trial=self.binary == trial, part=head, interrupted=self.interruptions):
+                        self.check_reads(before + [head+" -4"]*self.interruptions
+                                         + [head+" 3", tail+f" {left}", *rest])
+
+    def test_retry_read_errors(self):
+        self.enable_probe()
+        for before, head, tail, left, _ in self.split_cases():
+            for self.fault, n, message in (("eof", 0, "Unexpected end of file"),
+                                           ("io", -5, "Input/output error"),
+                                           ("change", left, "file changed")):
+                with self.subTest(part=head, fault=self.fault):
+                    self.interruptions = 0
+                    self.check_reads(before + [head+" 3", tail+f" {n}"],
+                                     "stale fixture plan" if self.split_read == "plan" else message)
+            self.interruptions, self.fault = 9, ""
+            self.check_reads(before + [head+" -4"]*9,
+                             "stale fixture plan" if self.split_read == "plan" else "Interrupted system call")
+
+    def test_expiry_during_reread(self):
+        self.enable_probe()
+        control = self.root / "prior"
+        build(control, overlay=fresh)
+        trial = self.binary
+        for self.binary in (control, self.chunk, trial):
+            for bits, stride in ((16, 4), (24, 8)):
+                for frames in (1, 4096, 4097, 8193):
+                    self.prepare(bits, frames)
+                    plan = self.plan.read_bytes()
+                    reads = [f"read source {i*stride} {min(frames-i, 4096)*stride}"
+                             for i in range(0, frames, 4096)] + [f"read plan 0 {len(plan)}"]
+                    self.check_at, self.check_cancel = 0, False
+                    self.transfer("after-recheck")
+                    self.closed()
+                    self.assertEqual(self.payload, self.expected)
+                    self.assertEqual([op for op in self.operations if op.startswith("read ")], reads)
+                    for self.check_at in range(1, len(reads)+1):
+                        for self.check_cancel, error in ((False, "fixture permission expired"),
+                                                         (True, "canceled by signal 2")):
+                            with self.subTest(guard=self.binary == trial, bits=bits, frames=frames,
+                                              at=self.check_at, cancel=self.check_cancel):
+                                result = self.transfer("after-recheck", error=error)
+                                self.assertIn("(playback=0 capture=0)", result.stderr)
+                                self.assertEqual(self.payload, b"")
+                                self.assertEqual([s for s in self.streams if s.startswith("drop ")],
+                                                 ["drop playback frames=0"])
+                                self.assertEqual(self.streams[-2], "drop playback frames=0")
+                                self.assertFalse(any(s.startswith(("io ", "drain", "write")) for s in self.streams))
+                                self.closed()
+                                # The prior reader checked SIGINT between source chunks,
+                                # but checked neither guard before the following plan.
+                                stops = self.binary != control or (self.check_cancel and self.check_at < len(reads)-1)
+                                self.assertEqual([op for op in self.operations if op.startswith("read ")],
+                                                 reads[:self.check_at] if stops else reads)
+                                self.assertEqual(self.source.read_bytes(), self.raw)
+                                self.assertEqual(self.plan.read_bytes(), plan)
 
     def test_after_configuration_with_no_metadata_change(self):
         # Final graph whitespace or one low bit in the last sample changes
@@ -303,15 +427,26 @@ class Costs(unittest.TestCase):
     def test_challenge_comparison(self):
         self.comparison(True)
 
-    def comparison(self, fresh):
+    def test_guard_comparison(self):
+        self.comparison(False, guarded=True)
+
+    def test_retry_comparison(self):
+        self.comparison(False, guarded=True, retries=True)
+
+    def comparison(self, fresh, guarded=False, retries=False):
+        options = ["--retries"] if retries else ["--guarded"] if guarded else ["--fresh"] if fresh else []
         result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("authority_cost.py"),
-                                 "--runs", "2", *(["--fresh"] if fresh else [])], capture_output=True, timeout=360)
+                                 "--runs", "2", *options], capture_output=True, timeout=360)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"/tmp/", result.stdout)
         self.assertNotIn(b"PLAY ", result.stdout+result.stderr)
         self.assertNotIn(str(Path.home()).encode(), result.stdout)
         data = json.loads(result.stdout)
         self.assertIs(data["fresh"], fresh)
+        if guarded:
+            self.assertIs(data["guarded"], True)
+        if retries:
+            self.assertIs(data["retries"], True)
         self.assertNotEqual(data["binary"]["control"], data["binary"]["trial"])
         cases = {"one", "tail", "long16", "long24", "long32", "cancel-config",
                  "after-map-drop", "period-ready", "bad-close"}
@@ -321,6 +456,10 @@ class Costs(unittest.TestCase):
             self.assertEqual(len(row["observations"]), 2)
             for i, pair in enumerate(row["observations"]):
                 self.assertEqual(list(pair), ["control", "trial"][::(-1)**i])
+                if retries:
+                    # With unforced complete file reads the extra checks
+                    # must leave the ordinary guard schedule unchanged.
+                    self.assertEqual(pair["control"]["polls"], pair["trial"]["polls"])
                 for obs in pair.values():
                     self.assertGreater(obs["peak_kib"], 0)
                     self.assertEqual(obs["accepted"], row["accepted"])

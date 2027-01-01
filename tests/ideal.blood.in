@@ -1,0 +1,195 @@
+// Non-shipping serial reference for the zero-extended ideal sinc model.
+// See docs/specs/audio-quality/ideal.md for the two independent error budgets.
+struct IdealTables {
+    weights: Vec<f64> = []
+    multipliers: Vec<f64> = []
+    radii: Vec<u64> = [24, 8, 5, 4, 3]
+    midpoint: Vec<f64> = []
+}
+
+priv fn ideal_tables() -> IdealTables {
+    let tables = IdealTables {}
+    for k in 0..136 {
+        let t = std.f64.exp(0.3 * (k.to_f64() - 120.0))
+        tables.weights.push(0.6 * t * std.f64.exp(-0.5 * t) / std.f64.TAU)
+        tables.multipliers.push(std.f64.exp(-t))
+    }
+    // Store the left half of each symmetric midpoint rule, nearest first.
+    for m in tables.radii {
+        for i in 0..m {
+            let j = m - 1 - i
+            let w = 1.0
+            for k in 0..(2*m) {
+                if j != k {
+                    w = w * (m.to_f64()-0.5-k.to_f64()) / (j.to_f64()-k.to_f64())
+                }
+            }
+            tables.midpoint.push(w)
+        }
+    }
+    tables
+}
+
+// Each nonzero table entry lies between 2^-200 and one in magnitude.
+// Export its exact mantissa and binary right shift for independent checks.
+@derive(std.Json)
+struct IdealCoefficients {
+    weights: Vec<Vec<i64>>
+    multipliers: Vec<Vec<i64>>
+    radii: Vec<u64>
+    midpoint: Vec<Vec<i64>>
+}
+
+priv fn dyadic(values: [f64]) -> Vec<Vec<i64>> fails { Error } {
+    let result: Vec<Vec<i64>> = []
+    for value in values {
+        let x = value
+        let shift: i64 = 0
+        while x.abs() < 4503599627370496.0 && shift < 256 {
+            x = x * 2.0
+            shift = shift + 1
+        }
+        if !x.is_finite() || x.abs() < 4503599627370496.0 || x.abs() >= 9007199254740992.0 {
+            fail Error { message: "invalid ideal coefficient" }
+        }
+        result.push([x.to_i64(), shift])
+    }
+    result
+}
+
+@derive(std.Json)
+struct IdealPeak {
+    slot: str
+    sample_peak: f64 = 0.0
+    peak: f64 = 0.0
+    lower: f64 = 0.0
+    upper: f64 = 0.0
+    index: Option<i64> = .None
+    estimate_db: Option<f64> = .None
+}
+
+@derive(std.Json)
+struct IdealReport {
+    method: str = "ideal-sinc-v1"
+    qualified: bool = false
+    grid: u64 = 64
+    rate_hz: u64
+    format: str
+    frames: u64
+    channels: Vec<IdealPeak>
+}
+
+// Even positions are exact samples. Odd positions collect the two tails
+// meeting at n+1/2, with independent zero initial states on each side.
+priv fn half_frames(mut grid: Vec<f64>, tables: IdealTables, fd: i32)
+    needs { Interrupt } fails { Error } {
+    let cells = grid.len()/2
+    for direction in 0..2 {
+        let state = Vec.filled<f64>(tables.weights.len(), 0.0)
+        for j in 0..cells {
+            if j % 256 == 0 { check_cancel(fd)? }
+            let n = if direction == 0 { j } else { cells-1-j }
+            let x = grid[2*(n+direction)]
+            let sum = 0.0
+            for k in 0..state.len() {
+                let term = x - tables.multipliers[k] * state[k]
+                state[k] = term
+                sum = sum + tables.weights[k] * term
+            }
+            grid[2*n+1] = grid[2*n+1] + sum
+        }
+    }
+}
+
+// Only the interior of each level has all the required neighbors. Shrink
+// that region before reducing the stride. Sixteen guard frames cover all
+// five steps. No value from another block supplies a missing neighbor.
+priv fn fine_frames(mut block: Vec<f64>, last: u64, tables: IdealTables) {
+    let start: u64 = 0
+    let end = last
+    let step: u64 = 32
+    let base: u64 = 0
+    for m in tables.radii {
+        start = start + (m-1)*step
+        end = end - (m-1)*step
+        let i = start
+        while i < end {
+            let y = 0.0
+            for j in 0..m {
+                y = y + tables.midpoint[base+j] * (block[i-j*step] + block[i+(j+1)*step])
+            }
+            block[i+step/2] = y
+            i = i + step
+        }
+        base = base + m
+        step = step/2
+    }
+}
+
+priv fn ideal_channel(source: Program, side: u64, tables: IdealTables, fd: i32)
+    -> IdealPeak needs { Interrupt } fails { Error } {
+    let result = IdealPeak { slot: if side == 0 { "FL" } else { "FR" } }
+    let radius = (source.frames+2)/3
+    let span = source.frames-1 + 2*radius
+    let grid = Vec.filled<f64>(2*(span+32)+1, 0.0)
+    let narrow = source.source_format == "S16_LE"
+    for i in 0..source.frames {
+        if i % 4096 == 0 { check_cancel(fd)? }
+        let x = if narrow { source.narrow[2*i+side].to_f64()/32768.0 }
+                else { source.wide[2*i+side].to_f64()/2147483648.0 }
+        grid[2*(i+radius+16)] = x
+        result.sample_peak = std.num.max(result.sample_peak, x.abs())
+    }
+    if result.sample_peak == 0.0 { return result }
+    half_frames(mut grid, tables, fd)?
+    let block = Vec.filled<f64>((128+32)*64+1, 0.0)
+    let offset: u64 = 0
+    while offset < span {
+        check_cancel(fd)?
+        let count = std.num.min(128, span-offset)
+        for i in 0..(2*(count+32)+1) { block[i*32] = grid[2*offset+i] }
+        fine_frames(mut block, (count+32)*64, tables)
+        for i in 0..(count*64+1) {
+            let y = block[16*64+i].abs()
+            if y > result.peak {
+                result.peak = y
+                result.index = .Some((offset.to_i64()-radius.to_i64())*64+i.to_i64())
+            }
+        }
+        offset = offset + count
+    }
+    result.lower = std.num.max(result.sample_peak, 0.999992*result.peak)
+    result.upper = 1.00032*result.peak
+    result.estimate_db = .Some(20.0 * result.peak.log10())
+    result
+}
+
+priv fn ideal_trial(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() == 1 && args[0] == "--coefficients" {
+        let t = ideal_tables()
+        let data = IdealCoefficients { weights: dyadic(t.weights)?, multipliers: dyadic(t.multipliers)?,
+                                       radii: t.radii, midpoint: dyadic(t.midpoint)? }
+        return std.json.encode(data)
+    }
+    check_analysis_path()?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let source = analysis_source(args, token.fd)?
+    let tables = ideal_tables()
+    let left = ideal_channel(source, 0, tables, token.fd)?
+    let right = ideal_channel(source, 1, tables, token.fd)?
+    let out = IdealReport { rate_hz: std.num.parse_u64(args[3]) ?? 0, frames: source.frames,
+                            format: source.source_format.clone(), channels: [left, right] }
+    let line = std.json.encode(out)
+    if line.len() >= 4096 { fail Error { message: "trial summary too large" } }
+    check_cancel(token.fd)?
+    line
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let .Ok(line) = try ideal_trial(std.os.args()) else { return 1 }
+        let .Ok(_) = try std.sys.Stdio.write_out_no_sigpipe("$line\n") else { return 1 }
+        0
+    }
+}

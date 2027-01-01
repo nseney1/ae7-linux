@@ -51,6 +51,82 @@ def candidate(code):
     return code
 
 
+class ReceiverBuild(unittest.TestCase):
+    def test_worker_requires_private_mount(self):
+        cmd = [sys.executable, "-B", Path(__file__).with_name("fixture_cost.py"), "2"]
+        r = subprocess.run(cmd, timeout=10, capture_output=True)
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (1, b"", b"requires isolated read-only receiver builds\n"))
+
+    def test_isolated_comparison(self):
+        runner = Path(__file__).with_name("fixture_builds.py")
+        cmd = [sys.executable, "-B", runner]
+        with tempfile.TemporaryDirectory(prefix="private-root-") as tmp:
+            tool = Path(tmp)/"bwrap"
+            env = dict(os.environ, PATH=tmp+os.pathsep+os.environ["PATH"])
+            # Only the external namespace launcher is simulated. Leave a
+            # marker if a malformed request reaches it. Never run these bytes.
+            tool.write_text("""#!/usr/bin/python3
+import sys
+from pathlib import Path
+Path("called").touch()
+if "--worker" in sys.argv:
+    work = Path(sys.argv[sys.argv.index("--bind")+1])
+    name = sys.argv[-1]
+    if Path("vary").exists():
+        name += work.name
+    data = b".debug_info .debug_line snd_ae7_receiver_channels snd_pcm_writei "
+    (work/"linked").write_bytes(data + name.encode())
+else:
+    Path("measured").touch()
+    print('{"binary_sha256":{"receiver":"private-marker"}}')
+""")
+            tool.chmod(0o700)
+
+            def run(*args):
+                r = subprocess.run([*cmd, *args], env=env, cwd=tmp, timeout=15, capture_output=True)
+                self.assertEqual(r.stdout, b"")
+                self.assertNotIn(b"private-", r.stderr)
+                return r
+
+            for arg in ("0", "3", "102"):
+                r = run("--runs", arg)
+                self.assertEqual(r.returncode, 2)
+                self.assertTrue(r.stderr.endswith(b"expected an even number of runs from 2 to 100\n"), r.stderr)
+            r = run("--case", "receiver", "--runs", "2")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn(b"not allowed with argument --case", r.stderr)
+            self.assertFalse((Path(tmp)/"called").exists())
+            r = subprocess.run([*cmd, "--case", "retries"], env=env, cwd=tmp, timeout=15,
+                               capture_output=True)
+            self.assertEqual((r.returncode, r.stderr), (0, b""))
+            expected = b".debug_info .debug_line snd_ae7_receiver_channels snd_pcm_writei retries"
+            self.assertEqual(json.loads(r.stdout), {"retries": hashlib.sha256(expected).hexdigest()})
+            self.assertFalse((Path(tmp)/"measured").exists())
+            r = run("--runs", "2")
+            self.assertEqual((r.returncode, r.stderr), (1, b"isolated receiver verification failed\n"))
+            self.assertTrue((Path(tmp)/"measured").is_file())
+            (Path(tmp)/"measured").unlink()
+            (Path(tmp)/"vary").touch()
+            r = run("--runs", "2")
+            self.assertEqual((r.returncode, r.stderr), (1, b"isolated receiver verification failed\n"))
+            self.assertFalse((Path(tmp)/"measured").exists())
+
+    def test_denied_namespace(self):
+        # A failed external tool or a missing executable cannot produce
+        # a partial comparison or disclose the staging paths.
+        with tempfile.TemporaryDirectory(prefix="private-root-") as tmp:
+            tool = Path(tmp)/"bwrap"
+            env = dict(os.environ, PATH=tmp+os.pathsep+os.environ["PATH"])
+            cmd = [sys.executable, "-B", Path(__file__).with_name("fixture_builds.py"), "--case", "receiver"]
+            for code in (1, 0):
+                tool.write_text(f"#!/bin/sh\necho private-marker >&2\nexit {code}\n")
+                tool.chmod(0o700)
+                r = subprocess.run(cmd, env=env, cwd=tmp, timeout=10, capture_output=True)
+                self.assertEqual((r.returncode, r.stdout), (1, b""))
+                self.assertEqual(r.stderr, b"isolated receiver build failed\n")
+
+
 class PeriodCost(unittest.TestCase):
     def test_command(self):
         result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("period_cost.py"),

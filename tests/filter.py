@@ -78,6 +78,85 @@ class Filter(unittest.TestCase):
         cls.root = Path(root.name)
         cls.binary = build(Path(root.name), "filter")
 
+    def test_decay_underflow(self):
+        # A zero binary64 energy need not mean that the next sample is zero.
+        raw = struct.pack("<ii", -2**31, 1)+bytes(511*8)
+        (self.root/"source").write_bytes(raw)
+        p = subprocess.run([self.binary, "decay", "repeat", "48000", "512", "2"],
+                           cwd=self.root, stdin=subprocess.DEVNULL, env={}, capture_output=True, timeout=5)
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        report = json.loads(p.stdout)
+        self.assertEqual(len(report["channels"]), 2)
+        for channel in report["channels"]:
+            self.assertEqual(channel["energy_bits"], 0)
+            self.assertIs(channel["active"], True)
+            self.assertIs(channel["rounded_to_zero"], True)
+            self.assertNotEqual(channel["following"][0], 0)
+            self.assertEqual(channel["following"][1], 0)
+        self.assertEqual((self.root/"source").read_bytes(), raw)
+
+    def test_decay_comparison(self):
+        command = [sys.executable, "-B", ROOT/"tests/decay_cost.py"]
+        result = subprocess.run([*command, "--runs", "2", "--case", "transition"],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stderr[-240:])
+        report = json.loads(result.stdout)
+        self.assertEqual(report["methods"], ["check", "repeat"])
+        row, = report["rows"]
+        self.assertEqual([c["subnormals"] for c in row["channels"]], [13, 21])
+        self.assertEqual([c["active"] for c in row["channels"]], [True, False])
+        # Each arm must also stop during the reference and during repetition.
+        self.assertEqual(row["fault_checks"], 8)
+        for key in ("warmup", "observations"):
+            self.assertEqual([list(x) for x in row[key]], [["control", "trial"], ["trial", "control"]])
+        for options in (["--runs", "3"], ["--case", "one", "--case", "one"]):
+            result = subprocess.run([*command, *options], stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=5)
+            self.assertEqual((result.returncode, result.stdout), (2, b""))
+            self.assertTrue(result.stderr.endswith(b"expected unique cases and even runs from 2 to 100\n"))
+
+    def test_decay_refusals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def refused(args, message):
+                r = subprocess.run([self.binary, "decay", *args], cwd=tmp, env={}, timeout=5,
+                                   capture_output=True, stdin=subprocess.DEVNULL)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, b"", message+b"\n"))
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
+            for args in ([], ["private-marker", "48000", "1", "1"], ["check", "48000", "1"]):
+                refused(args, b"invalid decay trial")
+            for n, p in (("0", "1"), ("02", "1"), ("1025", "1"), ("1", "1025"),
+                         ("1", "0"), ("1", "+1"), ("1024", "883"), ("1", "9"*35)):
+                refused(["repeat", "48000", n, p], b"invalid decay dimensions")
+            refused(["check", "048000", "1", "1"], b"invalid PCM rate")
+            refused(["check", "48000", "1", "1"], b"cannot read PCM source: No such file or directory")
+
+    def test_decay_words(self):
+        from decay_cost import WORK, reference, source, verify
+        # Bracket both channels' changes to energy, exponent and active state.
+        edges = [334, 335, 336, 358, 359, 360, 716, 717, 742, 743, 756, 757, 780, 781, 782]
+        cases = list(WORK.values())+[(48000, n, 1, "pulse") for n in edges]
+        cases.extend((rate, 1024, 2, "pulse") for rate in FACTORS)
+        for rate, n, passes, name in cases:
+            raw = source(n, name)
+            expected = reference(raw, rate, passes)
+            (self.root/"source").write_bytes(raw)
+            for method in ("check", "repeat"):
+                with self.subTest(method=method, rate=rate, frames=n, passes=passes, case=name):
+                    r = subprocess.run([self.binary, "decay", method, str(rate), str(n), str(passes)],
+                                       cwd=self.root, env={}, timeout=10, capture_output=True,
+                                       stdin=subprocess.DEVNULL)
+                    self.assertEqual((r.returncode, r.stderr), (0, b""))
+                    verify(r.stdout, expected, method)
+                    self.assertEqual((self.root/"source").read_bytes(), raw)
+                    if name in ("pulse", "cancel") and n == 1024:
+                        side, index, word = (0, 844, 2) if name == "pulse" else (1, 846, 1)
+                        changed = json.loads(r.stdout)
+                        self.assertEqual(changed["channels"][side]["words"][index], word)
+                        changed["channels"][side]["words"][index] = 0
+                        with self.assertRaisesRegex(ValueError, "^filter words or state changed$"):
+                            verify((json.dumps(changed)+"\n").encode(), expected, method)
+
     def test_seating_filter_end(self):
         # Symmetric tap pair at +/-2, retaining aligned frames only.
         raw = bytes(8)+bytes.fromhex("00000080")

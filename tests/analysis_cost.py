@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import resource
+import shutil
 import signal
 from statistics import median
 import struct
@@ -24,6 +25,23 @@ CASES = {"startup": (0, 0, 0, 0), "one": (44100, 16, 1, 1),
          "silence": (96000, 32, 960000, 0), "full": (96000, 32, 960000, 1)}
 
 
+def invoke_timed(root, binary, args, env, timeout):
+    """Observe one whole child, with all validation outside the interval."""
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    start = time.perf_counter_ns()
+    result = subprocess.run([binary, *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=timeout)
+    wall = (time.perf_counter_ns() - start) / 1e6
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    user = (after.ru_utime - before.ru_utime) * 1000
+    system = (after.ru_stime - before.ru_stime) * 1000
+    return result, dict(wall_ms=wall, cpu_ms=user + system, user_ms=user, system_ms=system,
+                        minor_faults=after.ru_minflt - before.ru_minflt,
+                        major_faults=after.ru_majflt - before.ru_majflt,
+                        voluntary=after.ru_nvcsw - before.ru_nvcsw,
+                        involuntary=after.ru_nivcsw - before.ru_nivcsw)
+
+
 def measure(root, source, binary, args, expected, *, timeout=5, error=b"", fault=""):
     """Time only the process. Collect CPU for all child threads and Linux VmHWM."""
     profile = root / "profile"
@@ -33,12 +51,7 @@ def measure(root, source, binary, args, expected, *, timeout=5, error=b"", fault
     if fault:
         env["LD_PRELOAD"] += ":" + str(BUILD / "analysis_io.so")
         env["ANALYSIS_FAULT"] = fault
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    start = time.perf_counter_ns()
-    result = subprocess.run([binary, *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
-                            capture_output=True, timeout=timeout)
-    wall = (time.perf_counter_ns() - start) / 1e6
-    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    result, metrics = invoke_timed(root, binary, args, env, timeout)
     if (root / "source").read_bytes() != source:
         raise ValueError("source bytes changed")
     if (result.returncode != int(bool(error)) or result.stderr != error or
@@ -47,13 +60,7 @@ def measure(root, source, binary, args, expected, *, timeout=5, error=b"", fault
     fields = list(map(int, profile.read_bytes().split()))
     if len(fields) != 7 or fields[0] <= 0 or any(fields[1:]) or (root / "streams").exists():
         raise ValueError("missing profile or unexpected I/O")
-    user = (after.ru_utime - before.ru_utime) * 1000
-    system = (after.ru_stime - before.ru_stime) * 1000
-    return result.stdout, dict(wall_ms=wall, cpu_ms=user + system, user_ms=user, system_ms=system,
-                               peak_kib=fields[0], minor_faults=after.ru_minflt - before.ru_minflt,
-                               major_faults=after.ru_majflt - before.ru_majflt,
-                               voluntary=after.ru_nvcsw - before.ru_nvcsw,
-                               involuntary=after.ru_nivcsw - before.ru_nivcsw)
+    return result.stdout, dict(metrics, peak_kib=fields[0])
 
 
 def prepare(name):
@@ -166,6 +173,84 @@ def main():
 
 
 class CostChecks(unittest.TestCase):
+    def test_profiler_refusals(self):
+        cmd = [sys.executable, "-B", Path(__file__).with_name("analysis_memory.py"), "--runs", "2", "--case", "1"]
+        for extra, failure in ((["--case", "1"], b"expected distinct grid cases in range"),
+                               (["--case", "27"], b"expected distinct grid cases in range"),
+                               (["--runs", "3"], b"expected an even number of runs from 2 to 100")):
+            p = subprocess.run([*cmd, *extra], timeout=10, capture_output=True)
+            self.assertEqual((p.returncode, p.stdout), (2, b""))
+            self.assertTrue(p.stderr.endswith(failure+b"\n"), p.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            # Change only the separate profiler process's reply. Build the
+            # actual control and run the original CLI on real temporary files.
+            program = Path(tmp)/"blood"
+            program.write_text("""#!/usr/bin/env python3
+import json, os, subprocess, sys
+cmd = [os.environ["REAL_BLOOD"], *sys.argv[1:]]
+if sys.argv[1] != "profile" or "--alloc" not in sys.argv:
+    os.execv(cmd[0], cmd)
+data = json.loads(subprocess.check_output(cmd, timeout=30))
+data["note"] = "PRIVATE-CANARY"
+if os.environ["CHANGE"] == "target":
+    data["target"]["entry"] = "PRIVATE-CANARY"
+elif os.environ["CHANGE"] == "lost":
+    data["heap_live"]["dropped"] = 1
+elif os.environ["CHANGE"] == "copies":
+    data["alloc"]["buffer_copies"] += 1
+else:
+    data["alloc"]["runtime_sites"][0]["bytes"] += 1
+print(json.dumps(data))
+""")
+            program.chmod(0o700)
+            for change in ("target", "lost", "copies", "site"):
+                with self.subTest(change=change):
+                    env = dict(os.environ, REAL_BLOOD=shutil.which("blood"), PATH=tmp+os.pathsep+os.environ["PATH"],
+                               CHANGE=change)
+                    result = subprocess.run(cmd, env=env, capture_output=True, timeout=180)
+                    self.assertEqual((result.returncode, result.stderr),
+                                     (1, b"allocation comparison failed for case 1\n"))
+                    self.assertEqual(result.stdout, b"")
+
+    def test_heap_and_observer(self):
+        cmd = [sys.executable, "-B", Path(__file__).with_name("analysis_memory.py")]
+        result = subprocess.run([*cmd, "--runs", "2", "--case", "1", "--case", "5"],
+                                capture_output=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for forbidden in (b"/tmp/", str(Path.home()).encode(), b"fn_name", b"runtime_sites", b"checksum"):
+            self.assertNotIn(forbidden, result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["runs"], 2)
+        self.assertEqual(report["warmups"], 2)
+        self.assertNotEqual(report["sha256"]["analyze"], report["sha256"]["validate"])
+        self.assertEqual([(r["case"], r["frames"]) for r in report["workloads"]], [(1, 2), (5, 4097)])
+        for row in report["workloads"]:
+            self.assertEqual(row["fault_checks"], 4)
+            for key in ("validate", "analyze"):
+                counters = row["heap"][key]
+                sites = counters["sites"]
+                self.assertEqual(sum(x["count"] for x in sites.values()), counters["heap_allocs"])
+                self.assertEqual(sum(x["bytes"] for x in sites.values()), counters["heap_bytes"])
+                self.assertGreaterEqual(counters["heap_bytes"], counters["peak_bytes"])
+                self.assertGreaterEqual(counters["peak_bytes"], row["source_bytes"])
+                self.assertEqual((counters["live_count"], counters["live_bytes"]), (0, 0))
+                self.assertEqual(counters["buffer_copies"], 0)
+                self.assertEqual(sites["snapshot"]["count"], 1)
+                self.assertEqual(sites["buffers"]["count"], (row["frames"]+4095)//4096)
+                self.assertEqual(sites["energy"]["count"], 0)
+            self.assertGreater(row["heap"]["analyze"]["sites"]["output"]["count"], 0)
+            for kind in ("timing", "observer"):
+                pair = row[kind]
+                for field in ("observations", "warmup"):
+                    self.assertEqual([list(x) for x in pair[field]], [["control", "trial"], ["trial", "control"]])
+                for arm in ("control", "trial"):
+                    self.assertIsInstance(pair[arm]["cpu_ms"], (int, float))
+                    self.assertIsInstance(pair[arm]["wall_p95_ms"], (int, float))
+            self.assertGreater(row["timing"]["control"]["peak_kib"], 0)
+            self.assertGreater(row["timing"]["trial"]["peak_kib"], 0)
+            self.assertNotIn("peak_kib", row["observer"]["control"])
+            self.assertGreater(row["observer"]["trial"]["observed_kib"], 0)
+
     def test_identical_report_cannot_hide_changed_sample(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

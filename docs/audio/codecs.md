@@ -37,6 +37,8 @@ In a separate test on 2027-01-01 UTC, the installed [FFmpeg codecs](https://ffmp
 
 A separate 48000 Hz Opus comparison used 20 ms packets at four target bitrates. Removing one complete [Ogg page](https://www.rfc-editor.org/rfc/rfc3533.html) shortened each decode by 960 frames. A second lossy encode increased squared error on both channels. These observations apply to the selected tools and generated files. They cannot rank listener preferences or determine a transparent bitrate. No general codec is included in AE7.
 
+A [stored-file comparison](../performance.md#stored-file-seeks) then asked for the same excerpt by seeking and by decoding from the beginning. All 60 FLAC seeks matched their own full decodes. None of the 40 direct Opus seeks did, even though the lengths matched. Explicit requests to fill missing packets preserved duration in both tested decoders. They changed samples outside the gaps too. Keep the original for comparison. These specific results cannot establish a general property of either format.
+
 ## Neural
 
 Some neural codecs replace or augment traditional coding stages with learned representations. [BSCodec at EACL 2026](https://aclanthology.org/2026.findings-eacl.245/) splits spectral regions and compresses them separately. [A 2026 token-completion preprint](https://arxiv.org/abs/2609.38502) predicts missing high-frequency content. [The optional Opus 1.6 speech bandwidth extension](https://opus-codec.org/demo/opus-1.6/) also generates high frequencies from a narrower input. A plausible estimate can sound preferable while differing from the original.

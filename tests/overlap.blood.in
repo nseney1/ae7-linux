@@ -1,0 +1,201 @@
+// Disposable aggregate-only comparison. Except for the explicitly
+// label-informed control, open the separate truth file only after all
+// predictions. No sound device, sample output, side files or retention.
+@derive(std.Json)
+struct OverlapWindow {
+    frames: u64
+    updates: u64 = 0
+    update_index: u64 = 0
+    near_updates: u64 = 0
+    damaged_updates: u64 = 0
+    opportunities: u64 = 0
+    rejected: u64 = 0
+    changed_clean: u64 = 0
+    near_energy: i64 = 0
+    near_error: i64 = 0
+    near_cross: i64 = 0
+    echo_energy: i64 = 0
+    echo_error: i64 = 0
+    total_error: i64 = 0
+    output_energy: i64 = 0
+    output_sum: i64 = 0
+    prediction_energy: i64 = 0
+}
+
+@derive(std.Json)
+struct OverlapResult {
+    policy: str
+    rate: u64 = 48000
+    block: u64 = 128
+    retained: bool = false
+    qualified: bool = false
+    windows: Vec<OverlapWindow> = []
+}
+
+// All lagged far sequences must have unit magnitude. This includes
+// the history preceding a new block. There is no inferred alignment.
+priv fn excited(source: Program, start: u64, count: u64) -> bool {
+    if start < 31 || count != 128 { return false }
+    for i in (start-31)..(start+count) {
+        if source.narrow[2*i] == 0 { return false }
+    }
+    true
+}
+
+// One dominant lag, not a general model of an echo path. This function
+// has no access to truth, case, clock fault, expected level or seed.
+priv fn blind_decision(data: [i16], start: u64) -> bool {
+    let energy: i64 = 0
+    for i in start..(start+128) {
+        let mic = data[2*i+1].to_i64()
+        energy = energy+mic*mic
+    }
+    if energy == 0 { return false }
+    let best: u64 = 0
+    let tied = false
+    for lag in 0..32u64 {
+        let dot: i64 = 0
+        for i in start..(start+128) {
+            dot = dot + data[2*(i-lag)].to_i64()*data[2*i+1].to_i64()
+        }
+        let absolute = magnitude(dot)
+        if absolute > best {
+            best = absolute
+            tied = false
+        } else if absolute == best { tied = true }
+    }
+    !tied && 16*best*best >= 15*128*energy.to_u64()
+}
+
+priv fn label_decision(source: Program, oracle: Program, start: u64) -> bool {
+    for i in start..(start+128) {
+        if oracle.narrow[2*i] != 0 || source.narrow[2*i+1] != oracle.narrow[2*i+1] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn overlap_score(source: Program, oracle: Program, output: [i64], changes: [bool],
+                      start: u64, end: u64, fd: i32) -> OverlapWindow needs { Interrupt } fails { Error } {
+    let row = OverlapWindow { frames: end-start }
+    for i in start..end {
+        if i%128 == 0 { check_cancel(fd)? }
+        let near = oracle.narrow[2*i].to_i64()
+        let path = oracle.narrow[2*i+1].to_i64()
+        if magnitude(near) > 4096 || magnitude(path) > 4096 {
+            fail Error { message: "invalid overlap reference" }
+        }
+        let raw = source.narrow[2*i+1].to_i64()
+        let damaged = raw != near+path
+        let learn = changes[i/128]
+        let estimate = raw-output[i]
+        let error = output[i]-near
+        if learn {
+            row.updates = row.updates+1
+            row.update_index = row.update_index+i
+            if near != 0 { row.near_updates = row.near_updates+1 }
+            if damaged { row.damaged_updates = row.damaged_updates+1 }
+        }
+        if near == 0 && !damaged && source.narrow[2*i] != 0 {
+            row.opportunities = row.opportunities+1
+            if !learn { row.rejected = row.rejected+1 }
+        }
+        if near != 0 {
+            row.near_energy = row.near_energy+near*near
+            row.near_error = row.near_error+error*error
+            row.near_cross = row.near_cross+near*error
+            if !damaged && path == 0 && error != 0 { row.changed_clean = row.changed_clean+1 }
+        }
+        row.echo_energy = row.echo_energy+path*path
+        row.echo_error = row.echo_error+(path-estimate)*(path-estimate)
+        row.total_error = row.total_error+error*error
+        row.output_energy = row.output_energy+output[i]*output[i]
+        row.output_sum = row.output_sum+output[i]
+        row.prediction_energy = row.prediction_energy+estimate*estimate
+    }
+    row
+}
+
+priv fn overlap_trial(args: [str], fd: i32) -> OverlapResult needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() != 4 || args[0] != "overlap" ||
+       (args[1] != "blind" && args[1] != "labels" && args[1] != "dry") ||
+       (args[3] != "1024" && args[3] != "32768") {
+        fail Error { message: "invalid overlap trial" }
+    }
+    let mode = args[2]
+    match mode {
+        "bound" | "route" | "clock" | "source" | "short" | "drift" | "tick" |
+        "jitter" | "lost" | "revoked" => {},
+        "withheld" => fail Error { message: "comparison refused" },
+        "retain" => fail Error { message: "retention unavailable" },
+        _ => fail Error { message: "invalid overlap trial" }
+    }
+    let width = std.num.parse_u64(args[3]) ?? 0
+    let n = 6*width+37
+    let request = ["analyze", "pcm", "source", "48000", "S16_LE", "$n"]
+    let source = analysis_source(request, fd)?
+    request[2] = "oracle"
+    let oracle = Program {}
+    let policy = args[1]
+    if policy == "labels" { oracle = analysis_source(request, fd)? }
+    let changes = Vec.with_capacity<bool>((n+127)/128)
+    let output = Vec.with_capacity<i64>(n)
+    let coeff: [i64; 32] = [0; 32]
+    let far: [i64; 42] = [0; 42]
+    let active = false
+    for b in 0..((n+127)/128) {
+        check_cancel(fd)?
+        let start = b*128
+        let count = std.num.min(128, n-start)
+        for i in start..(start+count) {
+            require_position(render_stamp(mode, i, width, n), i)?
+            if magnitude(source.narrow[2*i].to_i64()) > 1 ||
+               magnitude(source.narrow[2*i+1].to_i64()) > 8192 {
+                fail Error { message: "invalid overlap input" }
+            }
+            if source.narrow[2*i] != 0 { active = true }
+        }
+        let learn = false
+        if excited(source, start, count) {
+            if policy == "blind" { learn = blind_decision(source.narrow, start) }
+            if policy == "labels" { learn = label_decision(source, oracle, start) }
+        }
+        changes.push(learn)
+        for i in start..(start+count) {
+            let pos = i%42
+            far[pos] = source.narrow[2*i].to_i64()
+            let raw = source.narrow[2*i+1].to_i64()
+            if policy == "dry" { output.push(raw) }
+            else { output.push(echo_step(mut coeff, far, pos, raw, learn)?) }
+        }
+    }
+    if !active { fail Error { message: "absent far reference" } }
+    check_cancel(fd)?
+    if policy != "labels" { oracle = analysis_source(request, fd)? }
+    let result = OverlapResult { policy: policy.clone() }
+    let edges = [0u64, width, 3*width, 5*width, 6*width, n]
+    for i in 0..5 {
+        result.windows.push(overlap_score(source, oracle, output, changes, edges[i], edges[i+1], fd)?)
+    }
+    result
+}
+
+priv fn overlap_summary(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let line = std.json.encode(overlap_trial(args, token.fd)?)
+    if line.len() >= 4096 { fail Error { message: "trial summary too large" } }
+    check_cancel(token.fd)?
+    line
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let line = overlap_summary(std.os.args()) catch {
+            Error { message } => { std.sys.Stdio.eprintln(message); return 1 }
+        }
+        let .Ok(_) = try std.sys.Stdio.write_out_no_sigpipe("$line\n") else { return 1 }
+        0
+    }
+}

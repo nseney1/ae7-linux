@@ -57,6 +57,8 @@ See [Lipshitz, Wannamaker and Vanderkooy](https://aes.org/publications/elibrary-
 
 For 44.1 to 48 kHz the exact rational ratio is 160/147. A polyphase converter computes the required phases of a low-pass filter without computing every intermediate zero-stuffed output. Specify passband ripple, stopband attenuation, latency, alignment, boundary padding and final frame count. Streaming converters must retain filter history and fractional phase across short blocks. Compare whole input with partitions ending one sample before and after phase boundaries.
 
+A few measured frequencies can miss a narrow peak between them. In a [generated filter comparison](../performance.md#checking-the-converter-response), adding one such peak changed the worst stopband level to about −82.83 dB. The previous spot checks still gave about −140.82 dB. The new comparison bounds the gaps between grid points subject to explicit numerical assumptions. This says nothing about the response of a physical output. File analysis leaves the supplied rate unchanged.
+
 [SciPy’s resampling documentation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.resample_poly.html) illustrates an offline centered filter with boundary assumptions. A live causal implementation must account for its delay. Verify the first transient, the last tail, DC level, narrow tones near the passband edge and rejected out-of-band components. If a source clock drifts relative to an independent sink, a fixed ratio alone cannot maintain buffer occupancy indefinitely. A drift controller needs bounded changes and explicit qualification.
 
 ## Reading a spectrum
@@ -64,6 +66,8 @@ For 44.1 to 48 kHz the exact rational ratio is 160/147. A polyphase converter co
 For a selected channel, specify the sample rate, window, transform length, spacing between windows and any discarded tail. Zero padding gives a finer frequency grid. The observation length and window still limit what you can resolve.
 
 The project's synthetic experiment averages **linear power** across complete Hann windows. Integrating a one-sided power density over the bins gives window-weighted power. DC and the Nyquist bin of an even transform each occur only once. For a band edge partway through a bin, the experiment counts the fraction of the bin's interval inside the band. Splitting a bin this way cannot locate a tone within it.
+
+A zero reading needs context. The periodic Hann gives the first sample zero weight. A lone impulse there can leave zero weighted power in a non-silent channel. A final partial hop can also contain nonzero samples. The generated file experiment reports both the unused tail length and whether the covered signal vanished at the window zeros. It returns one selected band and the total in squared full-scale units. It saves no detailed spectrum.
 
 Estimating the amplitude of an isolated tone requires a separate check. In a nine-sample periodic Hann window the highest positive bin can give different apparent amplitudes for a unit sine and cosine. The negative-frequency image overlaps it. The experiment withholds that result. A spectrum of a digital file also cannot measure the response of a headphone. The installed [analyzer](../commands.md#offline-analysis) reports per-channel sample statistics.
 
@@ -74,6 +78,10 @@ A peaking EQ changes a band around a center frequency. Gain controls the amount.
 * For a few parametric bands, compare cascaded second-order IIR sections against a high-precision reference. Check poles, section order, peak gain and state across updates. [SciPy’s filter example](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.sosfilt.html) shows a numerical failure in a single high-order representation.
 * A [symmetric FIR](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.firwin.html) with N taps has group delay `(N − 1) / 2` samples in its passband. At 48 kHz, 513 taps add about 5.33 ms. Account for [block processing](engineering.md#convolution) separately. [Smith’s linear-phase explanation](https://www.dsprelated.com/freebooks/filters/Filters_Preserving_Phase.html) gives the derivation.
 * An offline forward and reverse pass uses future samples and changes the magnitude response. Qualify it separately from a single live pass. Check transient energy before and after an impulse as well as steady gain.
+
+An impulse on the last frame of a file makes the tail easy to check. A 513-tap causal filter can still produce 512 more frames. With overlap-add, pad each input block enough to prevent the end of the response wrapping around to the beginning. Sum every contribution at the block's original position. A [generated comparison](../performance.md#full-convolution) checked the complete result against integers. It supplies no headphone setting or export operation.
+
+A filter can still return a tiny nonzero sample when its remaining energy rounds to zero. An [offline comparison](../performance.md#filter-decay) checked the next two samples in addition to the energy estimate. This is an arithmetic distinction. It gives no listening threshold or setting for a particular headphone.
 
 ## Distortion
 

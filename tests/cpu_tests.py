@@ -3,9 +3,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 from statistics import median
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
@@ -53,6 +55,47 @@ class CpuAudit(unittest.TestCase):
     def test_bulk_refusals(self):
         self.failed_reads("bulk")
 
+    def test_signed_range_comparison(self):
+        self.compare_reader("defer24")
+
+    def test_signed_range_refusals(self):
+        self.failed_reads("defer24")
+
+    def test_reuse_comparison(self):
+        self.compare_reader("reuse")
+
+    def test_reuse_refusals(self):
+        self.failed_reads("reuse")
+
+    def test_reuse_profile_refused(self):
+        if os.path.lexists("/dev/snd") or not os.geteuid():
+            self.skipTest("requires an ordinary account without /dev/snd")
+        with tempfile.TemporaryDirectory() as tmp:
+            # Leave the real executable, outputs and heap totals intact.
+            # Misattribute the trial's scratch buffer in the external reply.
+            program = Path(tmp)/"blood"
+            program.write_text("""#!/usr/bin/env python3
+import json, os, subprocess, sys
+cmd = [os.environ["REAL_BLOOD"], *sys.argv[1:]]
+if (sys.argv[1] != "profile" or "--alloc" not in sys.argv or sys.argv[-1] != "4097"
+        or sys.argv[sys.argv.index("--bin")+1] == os.environ["CONTROL"]):
+    os.execv(cmd[0], cmd)
+data = json.loads(subprocess.check_output(cmd, timeout=30))
+for site in data["alloc"]["runtime_sites"]:
+    if site["fn_name"] == "std.vec_grow_u8_raw":
+        site["fn_name"] = "PRIVATE-CANARY"
+print(json.dumps(data))
+""")
+            program.chmod(0o700)
+            env = dict(os.environ, REAL_BLOOD=shutil.which("blood"), CONTROL=str(CLI),
+                       PATH=tmp+os.pathsep+os.environ["PATH"])
+            command = [sys.executable, "-B", "tests/reader_cost.py", "--reuse", "--runs", "4"]
+            result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, timeout=300)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            self.assertTrue(result.stderr.endswith(b"reader allocation comparison failed\n"), result.stderr)
+            self.assertNotIn(b"PRIVATE-CANARY", result.stderr)
+
     def failed_reads(self, mode):
         if os.path.lexists("/dev/snd") or not os.geteuid():
             self.skipTest("requires an ordinary account without /dev/snd")
@@ -63,6 +106,8 @@ class CpuAudit(unittest.TestCase):
         self.assertNotIn(b"/tmp/", result.stdout)
         data = json.loads(result.stdout)
         self.assertEqual(data["variant"], mode)
+        if mode in ("defer24", "reuse"):
+            self.assertEqual(data["signed_guards"], dict(same=32, later=16, near=64, valid=4))
         self.assertEqual(data["sha256"]["control"], hashlib.sha256(CLI.read_bytes()).hexdigest())
         self.assertNotEqual(data["sha256"]["trial"], data["sha256"]["control"])
         reasons = {"size": "PCM source size must be 7680000 bytes",
@@ -127,10 +172,29 @@ class CpuAudit(unittest.TestCase):
         self.assertEqual(control, hashlib.sha256(CLI.read_bytes()).hexdigest())
         self.assertNotEqual(control, trial)
         self.assertEqual(report["variant"], mode)
-        if mode == "bulk":
+        if mode in ("defer24", "reuse"):
+            self.assertEqual(report["signed_guards"], dict(same=32, later=16, near=64, valid=4))
+        if mode in ("bulk", "defer24", "reuse"):
             self.assertEqual(report["wide_frames"],
                              [1, 2, 3, 31, 32, 33, 4095, 4096, 4097, 8191, 8192, 8193, 16387])
             self.assertEqual(report["wide_checks"], 26)
+        if mode == "reuse":
+            self.assertEqual(report["io_checks"], {"S16_LE": 12, "S24_IN32_LE": 12, "S32_LE": 12})
+            self.assertEqual(len(report["heap"]), 12)
+            expected = {(bits, n) for bits in (16, 24, 32) for n in (1, 4096, 4097, 960000)}
+            for case in report["heap"]:
+                n = case["frames"]
+                expected.remove((case["bits"], n))
+                before, after = (case[key] for key in ("control", "trial"))
+                self.assertEqual(before["sites"]["buffers"]["count"], (n+4095)//4096)
+                self.assertEqual(after["sites"]["buffers"]["count"], 1)
+                for k in ("snapshot", "output", "energy"):
+                    self.assertEqual(before["sites"][k], after["sites"][k])
+                for data in (before, after):
+                    self.assertEqual((data["buffer_copies"], data["live_count"], data["live_bytes"]), (0, 0, 0))
+                if n > 4096:
+                    self.assertLess(after["heap_bytes"], before["heap_bytes"])
+            self.assertFalse(expected)
         self.assertEqual(report["preview_peaks"], 12)
         self.assertEqual(report["exact_markers"], 36)
         # Both byte orders on all lanes and one scalar word after a vector.

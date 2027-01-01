@@ -91,8 +91,8 @@ priv fn reconstruct(source: Program, factor: u64, cancel: i32) -> Reconstruction
 priv fn peak_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
     let token = cancellation()?
     defer end_cancel(token)?
+    // Use the reader's ten-second bound. Only <=128 frames retain a trace.
     let p = analysis_source(args, token.fd)?
-    if p.frames > 8193 { fail Error { message: "fixture range" } }
     let factor: u64 = match args[3] { "44100" => 8, "96000" => 2, _ => 4 }
     let peaks = reconstruct(p, factor, token.fd)?
     check_cancel(token.fd)?

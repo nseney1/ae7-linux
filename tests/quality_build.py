@@ -22,6 +22,10 @@ def build(root, name, *, stderr=None):
     if not entry:
         raise ValueError("review the program entry point")
     body = (ROOT / f"tests/{name}.blood.in").read_text()
+    if name == "response":
+        body = prefix("resample", "// analysis_source validates") + body
+    if name in ("file_spectrum", "convolution", "response"):
+        body = (ROOT / "tests/radix2.blood.in").read_text() + body
     if name == "stages":
         from reader_build import reader
         source = (root / "src/samples.blood").read_text()
@@ -31,10 +35,13 @@ def build(root, name, *, stderr=None):
         body = (ROOT / "tests/lookahead.blood.in").read_text() + body
     if name == "restoration":
         body = (ROOT / "tests/adaptive.blood.in").read_text() + body
+    if name == "overlap":
+        body = prefix("adaptive", "// On full +/-1") + body
     if name == "filter":
         body = (prefix("peaks", "priv fn peak_trial(")
                 + (ROOT / "tests/quantize.blood.in").read_text()
                 + (ROOT / "tests/seating.blood.in").read_text()
+                + (ROOT / "tests/decay.blood.in").read_text()
                 + (ROOT / "tests/bass.blood.in").read_text() + body)
     if name == "loudness":
         # A second reading follows rounding, without any export interface.

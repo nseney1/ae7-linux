@@ -131,6 +131,23 @@ class Peaks(unittest.TestCase):
                     self.assertAlmostEqual(actual["dbtp"], 20*math.log10(actual["peak"]), delta=1e-10)
         self.assertEqual(self.run_peak(96000, [0]*8193)["peak"], 0)
 
+    def test_long_summary_and_source_limit(self):
+        for rate, factor in FACTORS.items():
+            with self.subTest(rate=rate):
+                p = self.root / "private-marker"
+                p.write_bytes(bytes(8*10*rate))
+                command = [self.binary, "analyze", "pcm", p, str(rate), "S32_LE", str(10*rate)]
+                ok = subprocess.run(command, env={}, capture_output=True, timeout=30)
+                self.assertEqual((ok.returncode, ok.stderr), (0, b""))
+                data = json.loads(ok.stdout)
+                self.assertEqual((data["left"], data["right"], data["peak"], data["factor"]),
+                                 ([], [], 0, factor))
+                self.assertLess(len(ok.stdout), 4096)
+                self.assertNotIn(b"private-marker", ok.stdout)
+                p.write_bytes(bytes(8*(10*rate+1)))
+                over = subprocess.run(command[:-1]+[str(10*rate+1)], env={}, capture_output=True, timeout=5)
+                self.assertEqual((over.returncode, over.stderr, over.stdout), (1, b"", b""))
+
     def test_response_grid(self):
         # Descriptive grid only. A sampled limit is neither a continuous
         # bound nor an allowance for under-read. Keep the transition out.

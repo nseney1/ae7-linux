@@ -85,6 +85,8 @@ Use a documented finite interpolator with unit steady-state gain per phase. Reta
 
 The [continuous reference and counterexamples](peak-budget.md#independent-continuous-model) bound an ideal sinc model for short synthetic vectors. The independent calculation includes extrema outside the first and last sample times. Its numerical width does not cover the finite filter’s reconstruction error. Keep the measured under-read and an unresolved threshold distinct from an approved allowance.
 
+The [full-length ideal trial](ideal.md) replaces a quadratic sum with signed geometric recurrences on the half-frame grid. It checks the actual coefficients with integer and high-precision arithmetic, refines the result to 64 samples per frame and bounds both outside tails. The largest measured discrepancy from the finite estimator is on an artificial high-frequency stress case. Keep every interval tied to its own kernel, precision and file boundary.
+
 ## Loudness and range
 
 1. Lock the exact edition and coefficients. For 48 kHz apply the two published K-weighting sections in order to each active channel. Use independently validated response-matched coefficients for 44.1 kHz. Never reuse the 48 kHz constants blindly. For 88.2 and 96 kHz, implement the high-quality measurement-only conversion to 48 kHz first. Compare the alternative high-rate low-pass and transformed sections from Attachment 2 to Annex 1 as a separate method. Render object-based input first. Acoustical playback never takes this measurement branch.
@@ -102,6 +104,8 @@ For a selected channel and sample rate `F`, report window name, length `L`, tran
 For an isolated tone coherent over the unpadded L samples at an exact grid point, use `abs(X[k]) / sum(w)`, doubling only positive bins with a negative-frequency partner. Check that the window transform at twice the tone frequency is zero within the declared tolerance for a paired bin. Otherwise the negative-frequency lobe can affect the positive bin. Report amplitude as unresolved unless a separate estimator is qualified. For a power density estimate use `abs(X[k])² / (F × sum(w²))` with the corresponding one-sided power rule. Integrating density over bins multiplies by `F/K`. Compare to window-weighted time-domain power. DC and, only for even K, the Nyquist bin are unpaired. Average linear powers before taking logs. Define silence and partial-band edge conventions. Use frequency ratios relative to rate as well as absolute Hz. Distinguish low-frequency hum, leakage, aliasing and broad noise from hearing thresholds or a proposed EQ curve. Test DC, Nyquist, a coherent isolated bin away from DC, a half-bin tone, two tones, silence, crossed channels and known seeded noise.
 
 A direct calculation with `L = K = 9` and a periodic Hann gives unit amplitude at bin 2 for both a unit sine and a unit cosine. At bin 4 the same formula gives 1.5 for the sine and 0.5 for the cosine. Mark that tone amplitude unresolved. The one-sided power accounting still applies. Include a padded bin that is incoherent over L and a window with zero sum as rejection tests.
+
+For the [signed-file comparison](file-spectrum.md), a bin represents a cell extending halfway to each neighboring bin. Clip cells at DC and F/2 and retain all the power of an endpoint in its clipped cell. Take the exact integer overlap in units of 1/(2K) Hz before dividing by cell width. Adjacent intervals must recover the total even when a shared edge passes through a cell. Report an ignored tail and separate zero weight from silent covered input. Compare the direct and radix-2 results in linear units.
 
 ## Rate conversion
 
@@ -122,6 +126,8 @@ Use zero outside each array. Filter coefficients must already include interpolat
 
 On 2027-01-01 UTC a Python check compared the indexing formula to explicit zero insertion and convolution for all ordered pairs of the four proposed rates and lengths 1, 2, 17, 33 and 192. All 4439 output positions in 80 cases matched with integer test taps. A separate direct DFT check on odd and even Hann windows, both with and without padding, reproduced weighted time power within `2e−16` absolute in six cases. These arithmetic checks establish conventions. They give no filter quality or native execution result.
 
+The [separate whole-band test](response.md) checks the actual phase-normalized finite coefficients without assuming perfect mirror symmetry. Bound distance to unity or zero on a slightly enlarged frequency grid, then extend across the band with the eight-point interpolation remainder and an explicit binary64 allowance. Keep phase gain, edge behavior and time-domain image tests independent. A narrow perturbed filter violates the stopband criterion even when every earlier sampled point passed.
+
 ## Static EQ and convolution
 
 Start with a unity path, fixed attenuation and **one** static peaking section. Admit shelves, cascades and long FIRs only after separately measured cases. Define frequency in Hz, gain in dB, the cookbook Q convention, bandwidth where applicable and exact transfer direction. Require finite parameters, positive Q, center strictly between DC and Nyquist and a rate-specific tested domain. Start with cuts only. A boost or net loudness increase needs distinct policy and approval.
@@ -139,6 +145,10 @@ Store and evaluate binary64 first. Test both roots **after** rounding the realiz
 For FIRs, `max(abs(x)) × sum(abs(h))` bounds output magnitude. A cascade needs bounds after each stage, including during transients. For IIRs, include the infinite remainder with a proven convergent bound or reject the configuration. A maximum over a sampled frequency grid alone cannot protect transients. Test a phase-aligned worst-case sequence, a silence tail for residual state and a single full-scale impulse in each input. Compare interpolated frequency extrema, impulse, step, group delay away from nulls, crest factor and sample and reconstructed peaks. Separate electrical or acoustic validation from calculated response.
 
 Begin convolution with a direct scalar implementation. Compare overlap-save or partitioned convolution only for a measured crossover in total work. For an M-tap FIR require a transform length at least `block + M − 1` for a single unpartitioned block convolution. Test hop indexing, normalization, leading overlap, final partial blocks and the full `N + M − 1` linear output. Verify latency and late tails for each partition. Retain coefficient provenance and raw input. No FFT library is authorized by this design.
+
+The [finite comparison](convolution.md) uses original symmetric dyadic taps with an exact integer oracle. Multiply the K-point transform of each zero-padded block by the same filter transform. Use the opposite exponent and divide by K on inversion. For a block of L actual inputs, add only its first L+M−1 outputs at the original offset. Test the imaginary residual and unused padding. A response longer than the block may overlap more than one later block. Count block fill and group delay separately.
+
+The [decay comparison](decay.md) uses the fixed quarter-rate peaking section. After the original 64-frame zero extension, evaluate the two following samples independently. A nonzero state can have a zero binary64 energy estimate if its squares are too small. Keep those cases separate from the first return to exactly zero state. Compare words using integer rounding at every operation and reject loss of even one subnormal output.
 
 ## Dynamics and normalization
 
@@ -179,6 +189,10 @@ These experiments follow the earlier checks. Use the [measurement protocol](meas
 | Does a lossless codec preserve the master? | Compare every decoded sample, valid bit, channel label and retained frame. Record stored bytes, overhead, seek behavior, throughput, working memory and invalid-input behavior. Mark optional gain metadata separately. |
 | What does perceptual or generative coding trade? | Compare a single reference encode to a declared bitrate ladder and tandem transcodes. Align only known delay, pre-skip and padding. Report actual bytes including headers, codec settings, transport loss, added delay, decoded peaks, artifacts, computation and blinded results. Keep ordinary decoding, error concealment, bandwidth extension and learned generation in distinct groups. |
 | Does capture processing preserve speech? | Start from an authorized clean reference with deterministic additive noise, echo, drift, clipping or short gaps, each tested separately. Keep test material independent of model selection. Check near-end preservation during double-talk, residual echo in far-end-only windows, noise modulation, convergence after a path change and failure on loss of a reference. Do not label invented samples as recovered originals. |
+
+For [seeking and loss](seek.md), match the full and partial decode of a particular implementation before comparing with the original. Use only integer source positions and the specified pre-skip. Keep a removed page separate from an explicit missing-frame request. Require the exact request positions even when the replacement keeps time and checksum valid. Count changed frames outside the declared gap separately. A correct duration alone cannot prove sample agreement.
+
+The [blind echo trial](overlap.md) uses one 128-frame block of context and no scoring labels during estimation. Compare the strongest and next strongest correlation over 32 delayed inputs. For a unique maximum C in absolute value require C² ≥ 120 times the microphone energy. Predict before adapting. A near signal proportional to the delayed input can satisfy this condition exactly. Report mistaken adaptation and distortion even if the residual is small.
 
 ## Portable implementation choices
 

@@ -233,6 +233,66 @@ python3 -B tests/reader_cost.py --bulk --refusals --runs 30
 
 Across 780 measured pairs, 10 successful workloads and 5 refusals missed at least one [bound](native-cost.md#scalar-trial-conditions). The ten-second 24-bit preview added 6.2265 ms paired median CPU. Maximum 24-bit analysis added 5.9300 ms. A bad first word raised observed maximum memory from 3032 to 3056 KiB, within tolerance, but elapsed p95 rose from 2.9620 to 4.8595 ms. A bad final word cost an additional 6.1610 ms median CPU. These are whole-process differences on a loaded host. They do not attribute every change to copying. The CPU intervals for the two target workloads already disqualified this trial. No 100-pair confirmation or production substitution followed.
 
+## Signed 24-bit range and carrier order
+
+**Plan fixed before timing.** In a valid sign-extended S24_IN32_LE word the high byte can only be 00 or FF. The two aligned raw carrier preambles have high bytes 4E and 1F. Neither can possibly be a valid signed word. An invalid word must still fail before alignment or use in a peak. A preamble anywhere in that same chunk takes precedence over a different sign error, while a bad word in an earlier chunk keeps its original error.
+
+Test an initial wide reader that uses the existing signed range check on every S24 word and searches that whole original chunk for a raw marker only on a range failure. Scan other formats as before. The recheck must continue comparing all reviewed words, and no invalid snapshot can enter analysis or transfer. Leave the original errors, cancellation points, output limits, unaligned handling, narrow and S32 interpretation, frame bounds and immutable source rules intact. The preamble predicate must stay exactly as reviewed. A new predicate or format would need a new proof.
+
+Compare against the original executable with the same conditions as [the earlier trials](#conditions). Require every previously checked input, 26 extra full-byte comparisons and exact rejection priority on both byte orders and either side of a chunk boundary. Keep two warm-up pairs and 30 measured pairs on each of the 18 successful and eight refused workloads. Repeat with 100 new pairs only after passing all [existing bounds](native-cost.md#scalar-trial-conditions). A failed result stays in the evidence.
+
+### Range comparison
+
+The first two [tests](../../../tests/cpu_tests.py) exited 2 on the unknown `--defer24` option. The [temporary substitution](../../../tests/reader_cost.py) passed the 26 wide-file comparisons above, 12 peaks and the original 36 exact and 64 near-marker checks. Both executions also checked 32 same-chunk and 16 later-chunk mixed errors, 64 one-bit changes in signed inputs and four valid sign extensions. These counts cover both byte orders. A raw marker later in a malformed chunk still produces the original carrier error. No such chunk reaches a simulated transfer.
+
+Run on `c2af919f7446ff9973ee09385fc1db83e4ad041d` with the trial edits and pending peak and spectrum tests. The [input digest](../progress.md#inputs-and-offline-verification) was `d7983f859bd4d15e43f8557ddfd7b9800e011e5ef25f6ebd0f7234903adffc61` before and after. Both runs used the same executables and preloaded boundaries as the [block trial](#copying-validated-blocks) except for the new candidate, SHA-256 `7f5a770d488605865402435225a762275676b4cdeb932b06511510d88c3bb91e`. The host was shared. No project suite ran concurrently.
+
+```sh
+python3 -B tests/cpu_tests.py -v CpuAudit.test_signed_range_comparison CpuAudit.test_signed_range_refusals
+python3 -B tests/reader_cost.py --defer24 --runs 30
+python3 -B tests/reader_cost.py --defer24 --refusals --runs 30
+```
+
+Each pair shows original / trial. Times in ms. Δ CPU reports the paired median and ordered differences 10 and 21, with the [same limits](#conditions) as above.
+
+### Accepted range inputs
+
+| Case | Median CPU | Δ CPU interval | p95 elapsed | Max elapsed | Max KiB | Failed cost checks |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| startup | 0.7930 / 0.8030 | +0.0025 (-0.0210 to +0.0190) | 1.1558 / 1.1154 | 1.1658 / 2.0148 | 2836 / 2800 | none |
+| one | 0.8555 / 0.8985 | +0.0385 (+0.0070 to +0.0670) | 1.1741 / 1.2175 | 1.3083 / 1.4854 | 3032 / 3000 | CPU |
+| tail | 1.1500 / 1.1575 | +0.0125 (-0.0030 to +0.0710) | 1.7008 / 1.7496 | 1.8448 / 1.7505 | 3096 / 3064 | CPU |
+| second | 2.1365 / 2.0690 | -0.0020 (-0.0720 to +0.0110) | 2.6744 / 2.6367 | 3.0637 / 3.0443 | 3440 / 3396 | none |
+| silence | 19.1130 / 19.1600 | +0.3980 (-0.1390 to +0.8100) | 24.2619 / 25.8622 | 30.8393 / 32.4799 | 10576 / 10532 | none |
+| full | 24.9285 / 25.4180 | +0.4070 (-0.6300 to +0.6290) | 38.0258 / 37.4487 | 50.4878 / 38.5499 | 10560 / 10540 | none |
+| prefix | 15.9870 / 17.6620 | +0.0525 (-0.4010 to +1.5080) | 23.0929 / 23.7667 | 23.4594 / 26.7974 | 6808 / 6764 | CPU |
+| wide24 | 25.7820 / 24.9440 | -0.3740 (-1.2690 to +0.0280) | 32.9757 / 29.1850 | 35.9366 / 32.3765 | 10568 / 10528 | CPU |
+| status none | 1.2525 / 1.2795 | +0.0115 (-0.0190 to +0.0420) | 1.8770 / 2.1595 | 2.1173 / 2.2198 | 3648 / 3636 | none |
+| duplex short | 6.4615 / 6.6570 | +0.1610 (+0.0030 to +0.6550) | 17.3925 / 103.2912 | 101.6154 / 197.9699 | 4064 / 4064 | CPU, p95 |
+| duplex period | 5.4270 / 5.4795 | +0.0320 (-0.0510 to +0.2630) | 7.9173 / 7.3769 | 32.3749 / 12.4949 | 4092 / 4064 | none |
+| preview24 none | 11.6830 / 11.4765 | -0.1290 (-0.5580 to +0.5170) | 14.0162 / 15.1464 | 15.2311 / 17.5155 | 11408 / 11424 | CPU |
+| program16 short | 38.9630 / 39.1715 | -0.0360 (-1.6200 to +0.8080) | 45.8721 / 48.6115 | 49.2217 / 52.2131 | 7796 / 7808 | none |
+| program16 period | 20.3885 / 20.5685 | +0.5445 (-0.2050 to +1.4380) | 31.1288 / 30.1022 | 31.4610 / 30.2482 | 7808 / 7808 | CPU |
+| program24 short | 43.5040 / 43.3420 | +0.2430 (-0.0710 to +1.8680) | 65.8255 / 67.6284 | 257.2612 / 128.7332 | 11572 / 11572 | none |
+| program24 period | 24.7070 / 24.4655 | +0.2490 (-0.7190 to +0.7400) | 38.8932 / 47.6823 | 39.8321 / 51.5566 | 11572 / 11572 | p95 |
+| program32 short | 42.2420 / 42.8135 | +0.3290 (-0.6350 to +0.8900) | 67.2352 / 66.5911 | 71.5451 / 67.4752 | 11560 / 11572 | none |
+| program32 period | 21.7475 / 22.3765 | +0.5720 (+0.2070 to +0.8620) | 75.7396 / 71.0321 | 254.8344 / 200.1502 | 11568 / 11568 | none |
+
+### Refused range inputs
+
+| Case | Median CPU | Δ CPU interval | p95 elapsed | Max elapsed | Max KiB | Median minor faults | Failed cost checks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| size | 1.1175 / 1.1285 | +0.0020 (-0.0510 to +0.0650) | 2.4786 / 2.4814 | 2.5832 / 2.4947 | 2980 / 2932 | 111.0 / 111.0 | CPU |
+| head | 1.6000 / 1.6445 | +0.0375 (+0.0120 to +0.0880) | 4.0617 / 4.5072 | 9.3221 / 10.8006 | 3044 / 3024 | 121.0 / 121.5 | CPU, p95 |
+| last | 14.5530 / 13.8020 | +0.0070 (-0.8690 to +0.8130) | 17.1502 / 17.8741 | 18.4961 / 18.3164 | 10540 / 10524 | 1994.0 / 1994.0 | CPU |
+| marker | 1.5195 / 1.5485 | +0.0075 (-0.0220 to +0.0640) | 3.2918 / 3.4294 | 4.0628 / 3.6194 | 3064 / 3036 | 121.0 / 121.0 | none |
+| io | 1.4820 / 1.5225 | +0.0990 (-0.0330 to +0.1610) | 3.9513 / 5.0252 | 5.1713 / 5.1088 | 3008 / 2964 | 120.0 / 122.0 | CPU, p95 |
+| interrupt | 1.4355 / 1.4960 | +0.0375 (-0.0060 to +0.1280) | 2.7293 / 2.9787 | 2.7480 / 3.0115 | 3132 / 3084 | 135.0 / 135.5 | CPU |
+| calculation | 10.3760 / 10.1440 | -0.2785 (-0.4850 to -0.1190) | 16.1510 / 12.0608 | 16.6809 / 16.9118 | 10616 / 10552 | 2001.5 / 2002.0 | none |
+| swap | 11.2645 / 10.4475 | -0.4240 (-1.8860 to -0.0830) | 16.2547 / 14.4719 | 16.3593 / 16.2594 | 10540 / 10484 | 2000.5 / 2001.0 | none |
+
+**Keep the reference.** Across 780 measured pairs, 8 successful and 5 refused workloads missed one or more cost checks. The paired CPU median difference for preview was −0.1290 ms, with an upper difference of +0.5170 ms against the required −0.25 ms. Maximum signed 24-bit analysis had an upper difference of +0.0280 ms against zero. The first invalid word missed CPU and elapsed limits. The single major fault occurred on the first measured trial during calculation cancellation. Retain that observation. No result establishes its cause. No 100-pair repetition or change to the shipping reader followed.
+
 ## Reproduction and limits
 
 The [input digest command](../progress.md#inputs-and-offline-verification) includes tests. The stage comparison used `caa86eec5bc39d3153e6c4580487a2e0827f1ab0cb1c91da8c12735daa03b143`, the indexed initial and repeat runs used `fbc189ed34cc75ad3bbfcfd4e2e9b50e44f13310f498a9eedbf59edbf6ede242` and the indexed refusals used `cbd0522cd02214ed73ddbeb6050e38008092a5b4274bb143dc27159357ea4fb3`. The two chunk comparisons used `ffa2dad32850de2fb9a1449ada3acda4baf94b4556b6239fd7fe97230083b9da`. Later checks did not change the measured CLI or earlier trial source substitutions. No raw test audio, paths to private media or generated binaries are included in the distribution.
@@ -258,6 +318,8 @@ The following totals are across both arms excluding warm-ups. The start is UTC b
 | chunk-bad | 06:26:25 | 3.88 → 3.81 | 240 | 396284 | 0 | 480 / 133 |
 | bulk | 07:20:00 | 9.62 → 10.29 | 540 | 1228460 | 0 | 1086 / 2622 |
 | bulk-bad | 07:20:49 | 10.36 → 10.25 | 240 | 397907 | 0 | 483 / 318 |
+| defer24 | 08:05:10 | 8.70 → 9.45 | 540 | 1226310 | 0 | 1116 / 620 |
+| defer24-bad | 08:05:55 | 10.09 → 10.24 | 240 | 396348 | 1 | 476 / 712 |
 
 | Local numeric report | SHA-256 |
 | --- | --- |
@@ -269,3 +331,5 @@ The following totals are across both arms excluding warm-ups. The start is UTC b
 | `build/reader-chunk-bad-03e98f58-3cfa-4fd9-9b5e-e2128bf6cd2a.json` | `58a6588100e8be38a4800151f220a151c0f6a1ef8160023dedad70aa597ee620` |
 | `build/reader-bulk-a6c33571-6525-4900-ae37-82b675fc8b06.json` | `9e03172b04d86d63332d2fc42df051ec0d32bc7b460324d732f4464697640a42` |
 | `build/reader-bulk-bad-68994736-5913-468f-b743-5f88c7e8ad16.json` | `0409ccba1c78d45aa1494d5a720e27af78968f2dde6f1d30d4f0cb48867f3074` |
+| `build/reader-defer24-e80674ef-da69-4b77-9e6a-e7ae97190211.json` | `3e6b6bf8ebe5a0e1bd264a99f63cd589c2b197bf6b4d79374720a03d6caf62bb` |
+| `build/reader-defer24-bad-f89eac04-3526-43bc-8c45-4d3375a2517a.json` | `0f22e983202984d803c41680a019af6769600d6844bf0371c5b76c6d8aa765a7` |

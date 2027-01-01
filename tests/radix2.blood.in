@@ -1,0 +1,41 @@
+// In-place forward transform. The caller verifies power-of-two length,
+// supplies one complete negative-exponent table and owns both vectors.
+priv fn radix2(mut real: Vec<f64>, mut imag: Vec<f64>, cosine: [f64], sine: [f64]) {
+    let size = real.len()
+    let reversed: u64 = 0
+    for j in 1..size {
+        let bit = size/2
+        while reversed >= bit {
+            reversed = reversed-bit
+            bit = bit/2
+        }
+        reversed = reversed+bit
+        if j < reversed {
+            let re = real[j]
+            let im = imag[j]
+            real[j] = real[reversed]
+            imag[j] = imag[reversed]
+            real[reversed] = re
+            imag[reversed] = im
+        }
+    }
+    let half: u64 = 1
+    while half < size {
+        let stride = size/(2*half)
+        for block in 0..stride {
+            let first = block*2*half
+            for t in 0..half {
+                let i = first+t
+                let j = i+half
+                let w = t*stride
+                let re = real[j]*cosine[w]-imag[j]*sine[w]
+                let im = real[j]*sine[w]+imag[j]*cosine[w]
+                real[j] = real[i]-re
+                imag[j] = imag[i]-im
+                real[i] = real[i]+re
+                imag[i] = imag[i]+im
+            }
+        }
+        half = 2*half
+    }
+}

@@ -37,6 +37,8 @@ Test near-end speech alone, far-end playback alone and both at once. The last ca
 
 In the generated comparison the strongest return moved from three to five frames. A frozen estimate from the old path made the residual worse than leaving the input alone. Retraining on a separate far-only interval removed this particular echo. Updating through overlap removed wanted content, and a clipped input could get worse even with the correct path. The [process costs](../performance.md#generated-echo-comparison) cover synthetic signals with exact timing and known overlap labels. No speech, live source or real echo was measured.
 
+A second [generated test](../performance.md#blind-echo-decisions) hid the labels during adaptation. It used exactly the same reference and microphone values for two different situations. In one, the echo grew louder. In the other, the desired nearby signal followed the playback. The detector made the same update in both, removing much of the desired signal in the second. A quieter result can hide lost content.
+
 The current CLI does not set up an echo canceller or automatically monitor the microphone. Keep playback and capture permissions separate. Avoid a feedback path through nearby speakers. Stop on a wrong source, discontinuity, clock loss or an unexpected output.
 
 ## Repair

@@ -1,0 +1,41 @@
+// Linked fixture only. The caller checks the first request. Recheck the
+// original guards before each retry, even after a zero-progress EINTR.
+struct ReadGuard {
+    permit: Option<std.time.Timer>
+    event: PollFd
+    cancel: i32
+}
+
+// A revoked permission is distinct from stale or unreadable plan bytes.
+struct ReadStop { message: str }
+
+priv fn guarded_bytes(file: std.os.Fd, start: u64, amount: u64, guard: ReadGuard)
+    -> Vec<u8> needs { Alsa, Interrupt, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, ReadStop } {
+    if amount == 0 || amount > 32768 || amount > std.os.IO_MAX || start > std.sys.MAX_FILE_LEN - amount {
+        fail std.sys.io(.Invalid, "")
+    }
+    let bytes = Vec.filled<u8>(amount, 0)
+    let offset: u64 = 0
+    let interrupted: u64 = 0
+    while offset < amount {
+        if offset != 0 || interrupted != 0 {
+            check_stream(guard.permit, guard.cancel, guard.event) catch {
+                Error { message } => fail ReadStop { message }
+            }
+        }
+        let tail = bytes.slice_mut(offset, amount)
+        let n = std.os.Libc.pread(file.borrow().raw_fd(), mut tail, (start + offset).to_i64()) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR && interrupted < 8 {
+                    interrupted = interrupted + 1
+                    continue
+                }
+                fail std.sys.io_of(code, "")
+            }
+        }
+        if n == 0 { fail std.sys.io(.UnexpectedEof, "") }
+        if n < 0 || n.to_u64() > amount - offset { fail std.sys.io(.Invalid, "") }
+        offset = offset + n.to_u64()
+    }
+    bytes
+}

@@ -1,0 +1,68 @@
+// Disposable Q11 matched test. Symmetric nonnegative taps in units
+// of 1/160. Keep the aligned crop and check each destination word.
+@derive(std.Json)
+struct FitTrial {
+    verified: u64
+    start: u64
+    factor: u64
+    before: Vec<f64>
+    after: Vec<f64>
+    above_unit: Vec<bool>
+    headroom_loss: bool
+    qualified: bool = false
+}
+
+priv fn fit_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() != 6 { fail Error { message: "invalid fit" } }
+    let factor: u64 = match args[1] {
+        "44100" => 8, "48000" => 4, "88200" => 4, "96000" => 2,
+        _ => fail Error { message: "invalid fit" }
+    }
+    let weights = [0i64, 0, 0]
+    let total: i64 = 0
+    for k in 0..3 {
+        let value = std.num.parse_u64(args[k+3]) ?? 9
+        if value > 8 || "$value" != args[k+3] { fail Error { message: "invalid fit" } }
+        weights[k] = value.to_i64()
+        total = total+weights[k]
+    }
+    if total > 8 { fail Error { message: "invalid fit" } }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let request = ["analyze", "pcm", "source", args[1].clone(), "S16_LE", args[2].clone()]
+    let source = analysis_source(request, token.fd)?
+    request[2] = "oracle"
+    let oracle = analysis_source(request, token.fd)?
+    let result = Program { frames: source.frames, source_format: "S16_LE",
+                           narrow: Vec.with_capacity<i16>(2*source.frames) }
+    let state: u64 = 0
+    let shifts = [1u64, 2, 4]
+    for i in 0..source.frames {
+        if i%1024 == 0 { check_cancel(token.fd)? }
+        for side in 0..2 {
+            let index = 2*i+side
+            let code = source.narrow[index]
+            if total > 0 {
+                // Accumulate before scaling. The numerator cannot exceed
+                // 160*32768 in magnitude. Missing neighbors are zero.
+                let sum = (160-2*total)*code.to_i64()
+                for k in 0..3 {
+                    let d = shifts[k]
+                    if i >= d { sum = sum + weights[k]*source.narrow[index-2*d].to_i64() }
+                    if i+d < source.frames { sum = sum + weights[k]*source.narrow[index+2*d].to_i64() }
+                }
+                code = final_count(sum.to_f64()/160.0, 32768, false, mut state)?.to_i16()
+            }
+            if code != oracle.narrow[index] { fail Error { message: "fit mismatch" } }
+            result.narrow.push(code)
+        }
+    }
+    let dry = reconstruct(source, factor, token.fd)?
+    let wet = reconstruct(result, factor, token.fd)?
+    let loss = wet.peak > dry.peak+1e-12 || wet.right_peak > dry.right_peak+1e-12
+    check_cancel(token.fd)?
+    std.json.encode(FitTrial { verified: source.frames, start: if total == 0 { 0 } else { 4 }, factor,
+                               before: [dry.peak, dry.right_peak], after: [wet.peak, wet.right_peak],
+                               above_unit: [wet.peak > 1.0, wet.right_peak > 1.0],
+                               headroom_loss: loss })
+}

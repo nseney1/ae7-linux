@@ -36,6 +36,18 @@ A 2027-01-01 UTC test checked 540 pairs of synthetic maximum detectors against e
 
 On 2027-01-01 UTC, a first reading of ten seconds of generated stereo S16 at 48 kHz took 7.630 ms median CPU. Reading, attenuating, comparing every rounded word to a separate reference, measuring again and checking reconstructed peaks took 80.961 ms. The highest peak RSS rose from 4556 to 8296 KiB. Elapsed p95 rose from 8.128 to 84.943 ms in 30 pairs. The comparison includes an additional file read. See `docs/specs/audio-quality/targets.md` for the shorter and refused requests and the separate nonlinear sampling tests. The CLI has no normalization command.
 
+## Seating experiment
+
+On 2027-01-01 UTC a test-only comparison fitted two symmetric filters to generated response curves. In the revised run, fitting the more flexible model added 8.778 ms median paired CPU to the Python process. A separate Blood comparison of that filter on ten seconds of 96 kHz stereo S16 added 11.981 ms median paired CPU over an exact dry control. Both sides reached 13844 KiB peak RSS. Each included checking all samples and estimating peaks before and after. See `docs/specs/audio-quality/seating.md` for both 300-pair runs and the earlier longer tails. [The failures](audio/listening.md#equalization) leave both filters confined to the test.
+
+## Synthetic speaker paths
+
+On 2027-01-01 UTC the 4097-frame, 48 kHz six-channel split added 9.550 ms median paired CPU to the aligned control for a dense sequence. Elapsed p95 rose from 2.416 to 12.021 ms and maximum peak RSS from 3360 to 3412 KiB. Reporting the longer output contributes to the difference. The all-zero case printed identical byte counts and added 9.503 ms. See `docs/specs/audio-quality/bass.md` for the 270 measured pairs, the [signal limits](audio/listening.md#speakers) and the separate interpreter costs. No live budget was qualified.
+
+## Generated echo comparison
+
+On 2027-01-01 UTC two 300-pair runs compared aggregate reports for fixed synthetic signals. In the revised run, the 384257-frame adaptive trial at 48000 Hz added 23.874 ms median paired CPU to dry processing for a known path. Maximum peak RSS was 2484 KiB in both cases. Elapsed p95 rose from 12.872 to 37.159 ms and the longest trial took 58.193 ms. The [signal failures](audio/restoration.md#echo) preclude general speech or restoration claims. See `docs/specs/audio-quality/echo.md` for timing, controls and assumptions.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

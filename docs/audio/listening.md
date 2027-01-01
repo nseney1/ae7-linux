@@ -29,6 +29,8 @@ Electrical measurement at the jack leaves pad and ear coupling unmeasured. Recor
 
 [A stereo and spatial comparison](https://aes.org/publications/elibrary-page/?id=21564) found different preferred responses for the tested content. [A 2026 adaptive listening study](https://aes.org/publications/elibrary/elibrary-page/?id=23157) combined listeners’ choices with model-predicted attributes. Neither establishes a target for the DT 1990 PRO with Elite Velour pads. [Hilgemann and Jax](https://www.iks.rwth-aachen.de/fileadmin/publications/hilgemann26a.pdf) study a lower-cost IIR approximation to a hear-through filter. Their result is relevant to filter design and requires separate evidence for open-back headphones.
 
+**Keep both ears in each test.** On invented responses a correction reduced the average squared error from 0.871 to 0.171 dB² across three unseen placements. Yet one ear got worse by 0.832 dB². The [seating experiment](../performance.md#seating-experiment) rejected it. In a separate test, more uncertainty erased an apparent benefit. Record the spread and check each ear even if the average looks promising.
+
 ## Spatial
 
 Start by identifying who already rendered the mix. A binaural game can include directional filtering in its stereo output. Adding a second renderer changes the timing, spectrum and level differences between ears. The CLI comparison declares `none`, `external` or `card`. It cannot inspect the game engine. Change one renderer at a time and preserve a stereo reference.
@@ -44,6 +46,8 @@ Compare localization errors, front/back reversals, tonal balance, apparent dista
 Discrete analog 5.1 requires independent channel mapping. `ae7 pcm speaker 5.1 RL` previews a rear-left trial. A reported slot order and an actual loudspeaker position are separate observations. During approved tests verify one connector at a time, with adjacent channels silent. Check front left and right, rear left and right, center and LFE.
 
 The LFE channel carries programme content. Bass management can also route low frequencies from the main channels to a subwoofer. Test LFE separately. Measure below, around and above the crossover on mains alone, sub alone, then the sum. A dip near crossover can reflect level, phase, polarity, room geometry or delay. Check all of them before changing EQ. A raw slider value cannot establish a frequency. The project has observed separate crossover caches and lacks a verified speaker distance control.
+
+In one generated comparison, reversing the sub path and delaying it by 300 frames at 48 kHz produced the same deep dip at 80 Hz. At 160 Hz the delayed sum returned to unity. Another trial showed that five half-scale main signals redirected together with half-scale LFE can overload the combined output. These tests illustrate why a single tone and individual input levels are insufficient. They provide no setting for an actual crossover.
 
 Measure several listening positions. [Welti and Devantier](https://aes.org/publications/elibrary-page/?id=13680) document differences between seats at low frequencies. [Fielder](https://aes.org/publications/elibrary/elibrary-page/?id=9835) describes limits of equalization in the presence of interference. Compare placement and delay before boosting a null. Check that a gain at one seat does not make another seat materially worse.
 

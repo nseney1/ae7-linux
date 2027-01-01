@@ -10,6 +10,8 @@
 
 For a future calibrated test, record pad condition, left and right placement, headband position and fixture. Reseat independently between sweeps and show the spread for each ear. Reserve new placements for verification. Reject a correction that improves only the measurements used to fit it. Compare any remaining candidates at matched level with the uncorrected reference. No correction, gain increase or automatic EQ follows from the bundle name.
 
+The [synthetic comparisons](audio/listening.md#equalization) on 2027-01-01 UTC used invented responses. An apparent average improvement hid a loss in one ear. A separate integer filter test lowered the largest stereo peak while raising the reconstructed peak on the quieter side. Check each ear and each final output separately. These tests provide no measured response or preset for this pair.
+
 ## What changes the plan
 
 ### 1. Check gain and processing before sample rate

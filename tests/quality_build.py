@@ -24,6 +24,13 @@ def build(root, name):
     body = (ROOT / f"tests/{name}.blood.in").read_text()
     if name == "dynamics":
         body = (ROOT / "tests/lookahead.blood.in").read_text() + body
+    if name == "restoration":
+        body = (ROOT / "tests/adaptive.blood.in").read_text() + body
+    if name == "filter":
+        body = (prefix("peaks", "priv fn peak_trial(")
+                + (ROOT / "tests/quantize.blood.in").read_text()
+                + (ROOT / "tests/seating.blood.in").read_text()
+                + (ROOT / "tests/bass.blood.in").read_text() + body)
     if name == "loudness":
         # A second reading follows rounding, without any export interface.
         body = (prefix("resample", "priv fn conversion(")

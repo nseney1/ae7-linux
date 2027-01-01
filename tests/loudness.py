@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from quality_build import build
+from quality_build import ROOT, build
 from resample import direct, kernel, ratio
 
 
@@ -44,11 +44,11 @@ SECTIONS = ((1.53512485958697, -2.69169618940638, 1.19839281085285,
              -1.69065929318241, 0.73248077421585), (1., -2., 1., -1.99004745483398, 0.99007225036621))
 
 
-def remap(section):
-    """Substitute z48^-1 = (a+z44^-1)/(1+a*z44^-1), normalize the denominator."""
+def remap(section, rate=44100):
+    """Substitute z48^-1 = (a+z^-1)/(1+a*z^-1), normalize the denominator."""
     with localcontext() as ctx:
         ctx.prec = 48
-        a = Decimal(48000-44100)/(48000+44100)
+        a = Decimal(48000-rate)/(48000+rate)
         def sub(x, y, z):
             x, y, z = map(Decimal, map(str, (x, y, z)))
             return (x+y*a+z*a*a, 2*a*(x+z)+y*(1+a*a), x*a*a+y*a+z)
@@ -64,6 +64,35 @@ def weighted(samples, rate):
 
 def level(power):
     return -0.691 + 10 * math.log10(power) if power else None
+
+
+def native_reference(n, rate, impulses):
+    """Scatter a sparse stereo signal, then apply direct-form I sections."""
+    # 96 kHz example from BS.1770-6 Annex 1 Attachment 2 Tables 4 and 5.
+    sections = ((1.55978397166762, -2.92661847363708, 1.37813638333508,
+                 -1.84454902516884, 0.855850906534456),
+                (1.00249278122733, -2.00498556245465, 1.00249278122733,
+                 -1.99501752926450, 0.995023743619322))
+    if rate == 88200:
+        sections = [remap(section, rate) for section in SECTIONS]
+    taps = []
+    for i in range(301):
+        phase = math.tau * i / 300
+        w = (.35875 - .48829*math.cos(phase) + .14128*math.cos(2*phase)
+             - .01168*math.cos(3*phase))
+        x = math.pi*(i-150)
+        taps.append(w*math.sin(x*48000/rate)/x if x else 48000/rate)
+    channels = []
+    for side in (0, 1):
+        values = [0.] * n
+        for pos, pair in impulses:
+            for i, h in enumerate(taps, pos-150):
+                if 0 <= i < n:
+                    values[i] += h*pair[side]/2**31
+        channels.append(filtered(filtered(values, *sections[0]), *sections[1]))
+    power = [l*l+r*r for l, r in zip(*channels, strict=True)]
+    end = (n*10//rate)*(rate//10)
+    return level(math.fsum(power[end-rate*4//10:end])/(rate*4//10))
 
 
 def reference(raw, rate=RATE):
@@ -129,12 +158,101 @@ class Loudness(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, b""))
         return json.loads(result.stdout)
 
-    def measure(self, raw, rate=RATE):
+    def measure(self, raw, rate=RATE, fmt="S16_LE", *, native=False):
         sample = self.root / "synthetic.raw"
         sample.write_bytes(raw)
-        result = self.invoke("analyze", "pcm", sample, rate, "S16_LE", len(raw)//4)
+        suffix = ("high-rate",) if native else ()
+        result = self.invoke("analyze", "pcm", sample, rate, fmt,
+                             len(raw)//(4 if fmt == "S16_LE" else 8), *suffix)
         self.assertEqual(sample.read_bytes(), raw)
         return result
+
+    def test_low_bit_and_meter_clock(self):
+        worst = 0.
+        for rate in (44100, 48000, 88200, 96000):
+            n = rate//2
+            frames = [(-1 if i % 16 < 8 else 1, 0) for i in range(n)]
+            control = self.measure(b"".join(struct.pack("<hh", *f) for f in frames), rate)
+            for bits, fmt in ((24, "S24_IN32_LE"), (32, "S32_LE")):
+                raw = b"".join(struct.pack("<ii", r, l) for l, r in frames)
+                out = self.measure(raw, rate, fmt)
+                db = 20*math.log10(2**(bits-16))
+                error = abs(out["momentary"]["value"] + db - control["momentary"]["value"])
+                self.assertLess(error, LIMIT)
+                worst = max(worst, error)
+                self.assertEqual(out["integrated"]["reason"], "below gate")
+                self.assertEqual((out["format"], out["source_frames"], out["measurement_hz"],
+                                  out["end_frame"]), (fmt, n, min(rate, RATE), min(rate, RATE)//2))
+                self.assertEqual((out["weights"], out["level_units"], out["range_units"]),
+                                 ([1, 1], "LKFS", "LU"))
+                self.assertEqual(self.measure(raw[:-8], rate, fmt)["blocks"], 1)
+                self.assertEqual(self.measure(raw+bytes(8), rate, fmt)["blocks"], 2)
+        print(f"Q04 single low bit and swapped channel maximum {worst:.6g} LU")
+
+    def test_lossless_promotion(self):
+        for rate in (44100, 48000, 88200, 96000):
+            source = [(-32768, 32767), (0, 0), (0, -1), (128, 0)] * (rate//10)
+            control = self.measure(b"".join(struct.pack("<hh", *f) for f in source), rate)
+            self.assertIsNotNone(control["integrated"]["value"])
+            for shift, fmt in ((8, "S24_IN32_LE"), (16, "S32_LE")):
+                raw = b"".join(struct.pack("<ii", l << shift, r << shift) for l, r in source)
+                self.assertEqual(self.measure(raw, rate, fmt), dict(control, format=fmt))
+
+    def test_wide_refusals_and_interruption(self):
+        path = self.root / "synthetic.raw"
+        path.write_bytes(struct.pack("<ii", 0, 8388608))
+        self.invoke("analyze", "pcm", path, RATE, "S24_IN32_LE", 1, rejected=True)
+        for rate in (48000, 96000):
+            n = rate//2
+            raw = bytes(8*n)
+            path.write_bytes(raw)
+            for fault in ("interrupt", "calculation"):
+                env = dict(LD_PRELOAD=str(ROOT / "build/analysis_io.so"), ANALYSIS_FAULT=fault)
+                result = subprocess.run([self.binary, "analyze", "pcm", path, str(rate), "S32_LE", str(n)],
+                                        cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=5)
+                self.assertEqual((result.returncode, result.stderr, result.stdout), (1, b"", b""))
+                self.assertEqual(path.read_bytes(), raw)
+
+    def test_native_filter(self):
+        worst = 0.
+        for rate in (88200, 96000):
+            for delta in (-1, 0, 1):
+                n = rate//2 + delta
+                raw = bytearray(8*n)
+                # Test both zero extensions and lookahead across a hop.
+                impulses = [(0, (2**31-1, -1)), (rate//10-2, (0, -2**31)),
+                            (rate//10+1, (2**30, 0)), (n-1, (-2**31, 2**30))]
+                for pos, pair in impulses:
+                    struct.pack_into("<ii", raw, 8*pos, *pair)
+                out = self.measure(raw, rate, "S32_LE", native=True)
+                self.assertEqual((out["blocks"], out["measurement_hz"], out["fir_delay"]),
+                                 (2-int(delta < 0), rate, 150))
+                self.assertIn("high-rate", out["scope"])
+                expected = native_reference(n, rate, impulses)
+                worst = max(worst, abs(out["momentary"]["value"] - expected))
+                self.assertAlmostEqual(out["momentary"]["value"], expected, delta=LIMIT)
+        print(f"Q04 native-rate FIR and IIR maximum {worst:.6g} LU")
+
+    def test_high_rate_methods(self):
+        for rate in (88200, 96000):
+            n = rate//2
+            for hz in (1000, 20000, 23000, 24000, 30000):
+                raw = b"".join(struct.pack("<ii", round(2**30*math.sin(math.pi*i/n)**2
+                                          *math.cos(math.tau*hz*i/rate)), 0) for i in range(n))
+                a, b = [self.measure(raw, rate, "S32_LE", native=native) for native in (False, True)]
+                first, second = (r["momentary"]["value"] for r in (a, b))
+                print(f"Q04 {rate} Hz, {hz} Hz input. Converted {first:.6f}, native {second:.6f} LKFS")
+                if hz <= 20000:
+                    self.assertAlmostEqual(first, second, delta=.1)
+                elif hz == 23000:
+                    self.assertGreater(abs(first-second), 1.)
+                elif hz == 30000:
+                    self.assertEqual([r["integrated"]["reason"] for r in (a, b)], ["below gate"]*2)
+        path = self.root / "synthetic.raw"
+        path.write_bytes(bytes(4))
+        for rate in (44100, 48000):
+            self.invoke("analyze", "pcm", path, rate, "S16_LE", 1, "high-rate", rejected=True)
 
     def test_first_complete_window(self):
         short = self.measure(bytes(19152 * 4))

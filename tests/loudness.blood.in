@@ -10,25 +10,78 @@ struct KState {
     fourth: f64 = 0.0
 }
 
-priv fn k_power(mut state: KState, input: f64, rate: u64) -> f64 {
-    if rate == 44100 {
-        // Bilinear remapping of both Table sections, calculated with
-        // 48-digit intermediates in loudness.py. Experimental coefficients.
-        let y = 1.5308803241355344 * input + state.first
-        state.first = -2.651351292867194 * input + 1.6639018004963193 * y + state.second
-        state.second = 1.1693440263289745 * input - 0.7127748580936344 * y
-        let z = 0.9995600666184937 * y + state.third
-        state.third = -1.9991201332369875 * y + 1.9891696777723498 * z + state.fourth
-        state.fourth = 0.9995600666184937 * y - 0.9891990399071315 * z
-        return z * z
+// Numerators followed by a1 and a2. Compute once per segment.
+struct KSections {
+    first: [f64; 5]
+    second: [f64; 5]
+}
+
+priv fn sections(rate: u64) -> KSections fails { Error } {
+    // 44.1 and 88.2 kHz are local bilinear remappings of the 48 kHz
+    // sections, calculated with 48-digit intermediates in loudness.py.
+    // The 96 kHz example uses Attachment 2, Tables 4 and 5.
+    match rate {
+        44100 => KSections {
+            first: [1.5308803241355344, -2.651351292867194, 1.1693440263289745,
+                    -1.6639018004963193, 0.7127748580936344],
+            second: [0.9995600666184937, -1.9991201332369875, 0.9995600666184937,
+                     -1.9891696777723498, 0.9891990399071315]
+        },
+        48000 => KSections {
+            first: [1.53512485958697, -2.69169618940638, 1.19839281085285,
+                    -1.69065929318241, 0.73248077421585],
+            second: [1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621]
+        },
+        88200 => KSections {
+            first: [1.5574383057317562, -2.9048873729231364, 1.3607438064095079,
+                    -1.8304398848768995, 0.8437346240950272],
+            second: [1.0022719593856926, -2.004543918771385, 1.0022719593856926,
+                     -1.994577507535701, 0.9945848679848983]
+        },
+        96000 => KSections {
+            first: [1.55978397166762, -2.92661847363708, 1.37813638333508,
+                    -1.84454902516884, 0.855850906534456],
+            second: [1.00249278122733, -2.00498556245465, 1.00249278122733,
+                     -1.99501752926450, 0.995023743619322]
+        },
+        _ => fail Error { message: "invalid rate" }
     }
-    let y = 1.53512485958697 * input + state.first
-    state.first = -2.69169618940638 * input + 1.69065929318241 * y + state.second
-    state.second = 1.19839281085285 * input - 0.73248077421585 * y
-    let z = y + state.third
-    state.third = -2.0 * y + 1.99004745483398 * z + state.fourth
-    state.fourth = y - 0.99007225036621 * z
+}
+
+priv fn k_power(mut state: KState, input: f64, filters: KSections) -> f64 {
+    let s = filters.first
+    let h = filters.second
+    let y = s[0] * input + state.first
+    state.first = s[1] * input - s[3] * y + state.second
+    state.second = s[2] * input - s[4] * y
+    let z = h[0] * y + state.third
+    state.third = h[1] * y - h[3] * z + state.fourth
+    state.fourth = h[2] * y - h[4] * z
     z * z
+}
+
+// Centered 301-point Blackman-Harris window, 24 kHz cutoff. Preserve
+// the specified center value without a subsequent DC renormalization.
+priv fn lowpass(rate: u64) -> Vec<f64> {
+    let h = Vec.with_capacity<f64>(301)
+    let ratio = 48000.0 / rate.to_f64()
+    for i in 0..301 {
+        let x = (i.to_f64()-150.0) * std.f64.TAU / 2.0
+        let t = x / 150.0
+        let w = 0.35875 + 0.48829*t.cos() + 0.14128*(2.0*t).cos() + 0.01168*(3.0*t).cos()
+        h.push(if i == 150 { ratio } else { w * (x*ratio).sin()/x })
+    }
+    h
+}
+
+priv fn aligned_sample(source: Program, frame: u64, side: u64, h: [f64]) -> f64 {
+    // Retain input-relative indices [0,N), with 150 input frames of
+    // lookahead. Zero extend at each end, including a short final hop.
+    let start = if frame < 150 { 0u64 } else { frame - 150 }
+    let end = std.num.min(source.frames, frame + 151)
+    let y = 0.0
+    for j in start..end { y = y + normalized(source, 2*j+side) * h[frame+150-j] }
+    y
 }
 
 @derive(std.Json)
@@ -42,6 +95,13 @@ struct Reading {
 @derive(std.Json)
 struct Segment {
     scope: str = "BS.1770-6 stereo 48000 experiment"
+    format: str = ""
+    source_frames: u64 = 0
+    measurement_hz: u64 = 0
+    fir_delay: u64 = 0
+    weights: Vec<u64> = [1, 1]
+    level_units: str = "LKFS"
+    range_units: str = "LU"
     stable_lra: bool = false
     blocks: u64 = 0
     short_blocks: u64 = 0
@@ -122,10 +182,12 @@ priv fn windows(hops: [f64], width: u64, hop_frames: u64) -> Vec<f64> {
     values
 }
 
-priv fn meter_segment(input: Program, source_rate: u64, cancel: i32) -> Segment needs { Interrupt } fails { Error } {
+priv fn meter_segment(input: Program, source_rate: u64, cancel: i32, high: bool) -> Segment needs { Interrupt } fails { Error } {
     // Attachment 2 to Annex 1, first approach. The Q07 aligned result
     // excludes incomplete source hops even if its last sample rounds up.
-    let rate = std.num.min(source_rate, 48000)
+    let rate = if high { source_rate } else { std.num.min(source_rate, 48000) }
+    let filters = sections(rate)?
+    let taps = if high { lowpass(rate) } else { Vec.new<f64>() }
     let hop_frames = rate / 10
     let converted = if source_rate > rate {
         resample(input, source_rate, rate, cancel, true)?
@@ -141,9 +203,12 @@ priv fn meter_segment(input: Program, source_rate: u64, cancel: i32) -> Segment 
         let sum: f64 = 0.0
         for n in 0..hop_frames {
             let i = hop * hop_frames + n
-            let l = if source_rate > rate { converted.left[i] } else { input.narrow[2*i].to_f64() / 32768.0 }
-            let r = if source_rate > rate { converted.right[i] } else { input.narrow[2*i + 1].to_f64() / 32768.0 }
-            sum = sum + k_power(mut left, l, rate) + k_power(mut right, r, rate)
+            if high && n % 256 == 0 { check_cancel(cancel)? }
+            let l = if high { aligned_sample(input, i, 0, taps) }
+                    else if source_rate > rate { converted.left[i] } else { normalized(input, 2*i) }
+            let r = if high { aligned_sample(input, i, 1, taps) }
+                    else if source_rate > rate { converted.right[i] } else { normalized(input, 2*i+1) }
+            sum = sum + k_power(mut left, l, filters) + k_power(mut right, r, filters)
         }
         if !sum.is_finite() { fail Error { message: "nonfinite energy" } }
         hops.push(sum)
@@ -152,9 +217,11 @@ priv fn meter_segment(input: Program, source_rate: u64, cancel: i32) -> Segment 
     let long = windows(hops, 30, hop_frames)
     // -0.691 + 10 log10(power) = -70 LKFS.
     let absolute: f64 = 1.1724653045822964e-7
-    let scope = if source_rate > rate { "BS.1770-6 stereo $source_rate to 48000 Q07 experiment" }
+    let scope = if high { "BS.1770-6 stereo $rate high-rate experiment" }
+                else if source_rate > rate { "BS.1770-6 stereo $source_rate to 48000 Q07 experiment" }
                 else { "BS.1770-6 stereo $rate experiment" }
-    Segment { scope, blocks: blocks.len(), short_blocks: long.len(),
+    Segment { scope, format: input.source_format.clone(), source_frames: input.frames, measurement_hz: rate,
+              fir_delay: if high { 150 } else { 0 }, blocks: blocks.len(), short_blocks: long.len(),
               end_frame: if blocks.is_empty() { 0 } else { count * hop_frames },
               momentary: latest(blocks), short_term: latest(long),
               integrated: gated(blocks, absolute, false, false), lra: gated(long, absolute, true, false) }
@@ -180,13 +247,14 @@ priv fn segment(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Erro
         return std.json.encode(Segment { integrated: gated(powers, 10.0, false, true),
                                          lra: gated(powers, 10.0, true, true) })
     }
-    if args.len() != 6 || args[4] != "S16_LE" {
-        fail Error { message: "expected stereo synthetic S16_LE" }
-    }
+    let high = args.len() == 7 && args[6] == "high-rate" && (args[3] == "88200" || args[3] == "96000")
+    if !high && args.len() != 6 { fail Error { message: "invalid meter trial" } }
     let token = cancellation()?
     defer end_cancel(token)?
-    let input = analysis_source(args, token.fd)?
-    std.json.encode(meter_segment(input, fixture_rate(args[3])?, token.fd)?)
+    let input = analysis_source(args[0..6], token.fd)?
+    let result = meter_segment(input, fixture_rate(args[3])?, token.fd, high)?
+    check_cancel(token.fd)?
+    std.json.encode(result)
 }
 
 pub fn main() -> u8 {

@@ -1,4 +1,4 @@
-// One synthetic stereo window. No file, device or export interface.
+// Bounded synthetic stereo windows. No file, device or export interface.
 @derive(std.Json)
 struct Spectrum {
     slot: str
@@ -11,6 +11,8 @@ struct Spectrum {
     hop: u64
     detrend: bool = false
     windows: u64 = 1
+    ignored: u64 = 0
+    averaging: str = "linear power"
     units: str = "FS^2/Hz"
     spacing_hz: f64
     spacing_cycles: f64
@@ -18,6 +20,8 @@ struct Spectrum {
     density: Vec<f64> = []
     power: f64 = 0.0
     band: str = "[F/8,F/4)"
+    band_eighths: Vec<u64> = []
+    edge_hz: Vec<f64> = []
     band_power: f64 = 0.0
     tone_bin: Option<u64> = .None
     amplitude: Option<f64> = .None
@@ -58,7 +62,8 @@ priv fn bin_power(data: [f64], k: u64, size: u64) -> f64 {
 }
 
 priv fn spectrum(args: [str]) -> Spectrum fails { Error } {
-    if args.len() != 8 { fail Error { message: "invalid experiment" } }
+    let fractional = args.len() == 12
+    if args.len() != 8 && !fractional { fail Error { message: "invalid experiment" } }
     let slot = args[2]
     if slot != "FL" && slot != "FR" { fail Error { message: "invalid channel" } }
     let rate = std.num.parse_u64(args[3]) ?? 0
@@ -72,11 +77,26 @@ priv fn spectrum(args: [str]) -> Spectrum fails { Error } {
        "$rate" != args[3] || "$length" != args[4] || "$size" != args[5] || "$tone" != args[6] {
         fail Error { message: "invalid dimensions" }
     }
-    let left = generate(args[0], length, size, tone)?
-    let right = generate(args[1], length, size, tone)?
+    let frames = length
+    let hop = length
+    let lo: u64 = 0
+    let hi: u64 = 0
+    if fractional {
+        frames = std.num.parse_u64(args[8]) ?? 0
+        hop = std.num.parse_u64(args[9]) ?? 0
+        lo = std.num.parse_u64(args[10]) ?? 513
+        hi = std.num.parse_u64(args[11]) ?? 0
+        if frames < length || frames > 512 || hop == 0 || hop > length ||
+           lo >= hi || hi > 4*size || (frames-length)/hop >= 64 ||
+           "$frames" != args[8] || "$hop" != args[9] || "$lo" != args[10] || "$hi" != args[11] {
+            fail Error { message: "invalid span" }
+        }
+    }
+    let count = 1 + (frames-length)/hop
+    let left = generate(args[0], frames, size, tone)?
+    let right = generate(args[1], frames, size, tone)?
     let name = if slot == "FL" { args[0] } else { args[1] }
     let window = Vec.with_capacity<f64>(length)
-    let weighted = Vec.with_capacity<f64>(length)
     let gain = 0.0
     let norm = 0.0
     for n in 0..length {
@@ -89,25 +109,50 @@ priv fn spectrum(args: [str]) -> Spectrum fails { Error } {
         gain = gain + w
         norm = norm + w * w
         window.push(w)
-        weighted.push(w * (if slot == "FL" { left[n] } else { right[n] }))
     }
     if norm == 0.0 { fail Error { message: "zero window power" } }
     if gain == 0.0 { fail Error { message: "zero window gain" } }
     let result = Spectrum {
-        slot: slot.clone(), rate_hz: rate, length, size, padding: size - length, hop: length,
+        slot: slot.clone(), rate_hz: rate, length, size, padding: size - length, hop,
+        windows: count, ignored: (frames-length)%hop,
         spacing_hz: rate.to_f64() / size.to_f64(), spacing_cycles: 1.0 / size.to_f64(),
         enbw_hz: rate.to_f64() * norm / (gain * gain)
     }
-    for k in 0..=(size / 2) {
-        let square = bin_power(weighted, k, size)
+    if fractional {
+        result.band = "fractional cells"
+        result.band_eighths = [lo, hi]
+        result.edge_hz = [(rate*lo).to_f64() / (8*size).to_f64(), (rate*hi).to_f64() / (8*size).to_f64()]
+    }
+    let weighted = Vec.filled<f64>(length, 0.0)
+    let sums = Vec.filled<f64>(size/2+1, 0.0)
+    for i in 0..count {
+        let start = i*hop
+        for n in 0..length {
+            weighted[n] = window[n] * (if slot == "FL" { left[start+n] } else { right[start+n] })
+        }
+        for k in 0..sums.len() { sums[k] = sums[k] + bin_power(weighted, k, size) }
+    }
+    for k in 0..sums.len() {
+        let square = sums[k] / count.to_f64()
         let paired = k != 0 && 2 * k != size
         let factor = if paired { 2.0 } else { 1.0 }
         let density = factor * square / (rate.to_f64() * norm)
         let power = density * result.spacing_hz
         result.density.push(density)
         result.power = result.power + power
-        // Whole bins, selected by center. No fractional edge interpolator.
-        if 8 * k >= size && 4 * k < size { result.band_power = result.band_power + power }
+        if fractional {
+            // Allocate each bin's power uniformly within its cell, clipped
+            // at DC and F/2. All edges use integer eighths of one bin.
+            let first = if k == 0 { 0u64 } else { k*8-4 }
+            let last = std.num.min(k*8+4, 4*size)
+            let a = std.num.max(first, lo)
+            let b = std.num.min(last, hi)
+            if a < b {
+                result.band_power = result.band_power + power * (b-a).to_f64() / (last-first).to_f64()
+            }
+        } else if 8*k >= size && 4*k < size {
+            result.band_power = result.band_power + power
+        }
         // Estimate amplitude only for known isolated synthetic lines.
         if k == tone && (name == "cos" || name == "sin") {
             result.tone_bin = .Some(k)

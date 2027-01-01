@@ -36,6 +36,22 @@ Impact is the consequence of a wrong result or the usefulness of a verified one.
 
 Before each increment, use the [review dispositions](review.md), define the observable failure, freeze fixture inputs and record what would disprove the proposal. For each change capture the failing behavior, successful case, independent reference, failures, measurements and residual uncertainty. Re-run the [offline suite](../progress.md#inputs-and-offline-verification). Correct a regression at its source before continuing dependent work.
 
+## Offline work after the measurements
+
+The 2027-01-01 UTC trials at `b264509` establish four constraints on the next implementation. The [peak estimate](band-model.md) can miss the reference. Checking the [duplex loop](duplex.md) more often costs CPU and cannot recall queued sound. The [reader comparison](native-cost.md) leaves a 24-bit regression. A [codec label](codec.md) can hide a precision change. Keep the serial reader, the existing transfer owner and byte-exact dry output. No candidate measured so far authorizes replacing them.
+
+Work from the following dependencies. Each row starts with an observable failure in a disposable executable or standalone validator. Retain the first counterexample and independent comparison in the [run record](evidence.md). Keep the current v1 summary stable.
+
+| Order | Scope | Exit check for the offline work |
+| --- | --- | --- |
+| 1 | Q07 then Q04, Q05 independently | Verify the three integer widths at all four rates, including a single low bit, both signs and incomplete source hops. Compare spectral band integrals across hopped windows against a direct transform and time-domain energy. |
+| 2 | Q06 and dry Q10 | Bind the typed plan, reviewed bytes and source to one private synthetic destination. Fail on replacement, cancellation, stale confirmation and partial delivery. Preserve exact original bytes through the last short block. |
+| 3 | Q08, Q10 then Q09 | Exercise one fixed stage order in memory. Check the complete and aligned impulse tails, deterministic reset, independent quantized words, seeded reduction and the final peak on those words. Withhold processed export whenever the protective allowance is unknown. Compare linked lookahead approaches against a serial oracle. |
+| 4 | Q11, Q12 and Q14 | Test held-out positions, competing low-frequency paths and difficult reference timing with generated controls. Keep listener, device, calibrated and speech assessments separate. Carry forward the scoped Q13 results without adding a decoder. |
+| 5 | Q15, Q16 and Q17 | Retain paired observations and negative controls. Check authority and cleanup with simulated boundaries only. Bind offline evidence to an exact build, inputs and methods, validate failed history, repeat private isolation and independent package builds. Keep strict release failures visible. |
+
+A passing fixture changes only its own evidence class. Opening a stream, a listening trial, installing a package, acquiring assets, adding a dependency or expanding the shipped command set each has its own unmet prerequisite. Integration into the development and main branches carries no release or device approval.
+
 ## Decisions still open
 
 * Which playback and capture routes will the first quality release advertise, and which platforms actually have access to them?

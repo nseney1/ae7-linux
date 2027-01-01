@@ -1,4 +1,4 @@
-// Test-only S32 stereo. One virtual tick is 1 / (input_hz * p) seconds.
+// Test-only stereo. One virtual tick is 1 / (input_hz * p) seconds.
 @derive(std.Json)
 struct Conversion {
     p: u64
@@ -6,6 +6,10 @@ struct Conversion {
     delay: u64
     frames: u64
     complete_hops: u64
+    format: str = ""
+    tick_hz: u64 = 0
+    taps: u64 = 1
+    max_lookahead: u64 = 0
     left: Vec<f64> = []
     right: Vec<f64> = []
 }
@@ -35,8 +39,15 @@ priv fn sinc_table(p: u64, width: u64, d: u64) -> Vec<f64> {
     taps
 }
 
+// analysis_source validates the shape and left-aligns a signed S24 in
+// the wide buffer. Every integer here is exactly representable in f64.
+priv fn normalized(source: Program, i: u64) -> f64 {
+    if !source.narrow.is_empty() { source.narrow[i].to_f64() / 32768.0 }
+    else { source.wide[i].to_f64() / 2147483648.0 }
+}
+
 priv fn resample(source: Program, fi: u64, fo: u64, cancel: i32, meter: bool) -> Conversion needs { Interrupt } fails { Error } {
-    if meter && (fi <= 48000 || fo != 48000 || source.source_format != "S16_LE") {
+    if meter && (fi <= 48000 || fo != 48000) {
         fail Error { message: "invalid meter conversion" }
     }
     let a = fi
@@ -57,14 +68,17 @@ priv fn resample(source: Program, fi: u64, fo: u64, cancel: i32, meter: bool) ->
     let hops = std.num.min(source.frames*10/fi, count*10/fo)
     let keep = if meter || count <= 10000 { count } else { 1 }
     let out = Conversion { p, q, frames: count, delay: d, complete_hops: hops,
+                           format: source.source_format.clone(), tick_hz: fi*p, taps: 2*d+1,
+                           max_lookahead: (d+p-1)/p,
                            left: Vec.with_capacity<f64>(keep), right: Vec.with_capacity<f64>(keep) }
     if fi == fo {
         // Original integers are already the result. Use exact power-of-two
         // scaling only for the normalized fixture trace.
         for n in 0..count {
+            if n % 4096 == 0 { check_cancel(cancel)? }
             if count <= 10000 || n + 1 == count {
-                out.left.push(source.wide[2*n].to_f64() / 2147483648.0)
-                out.right.push(source.wide[2*n+1].to_f64() / 2147483648.0)
+                out.left.push(normalized(source, 2*n))
+                out.right.push(normalized(source, 2*n+1))
             }
         }
         return out
@@ -81,12 +95,9 @@ priv fn resample(source: Program, fi: u64, fo: u64, cancel: i32, meter: bool) ->
         // last aligned output. No upsampled signal or padded programme.
         while n <= newest {
             let i = 2*(n % span)
-            if n < source.frames && meter {
-                ring[i] = source.narrow[2*n].to_f64() / 32768.0
-                ring[i+1] = source.narrow[2*n+1].to_f64() / 32768.0
-            } else if n < source.frames {
-                ring[i] = source.wide[2*n].to_f64() / 2147483648.0
-                ring[i+1] = source.wide[2*n+1].to_f64() / 2147483648.0
+            if n < source.frames {
+                ring[i] = normalized(source, 2*n)
+                ring[i+1] = normalized(source, 2*n+1)
             } else {
                 ring[i] = 0.0
                 ring[i+1] = 0.0
@@ -115,12 +126,13 @@ priv fn resample(source: Program, fi: u64, fo: u64, cancel: i32, meter: bool) ->
 }
 
 priv fn conversion(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
-    if args.len() != 3 { fail Error { message: "invalid fixture" } }
+    if args.len() != 3 && args.len() != 4 { fail Error { message: "invalid fixture" } }
     let fi = fixture_rate(args[0])?
     let fo = fixture_rate(args[1])?
     let token = cancellation()?
     defer end_cancel(token)?
-    let input = ["analyze", "pcm", "source", args[0].clone(), "S32_LE", args[2].clone()]
+    let format = if args.len() == 4 { args[3].clone() } else { "S32_LE" }
+    let input = ["analyze", "pcm", "source", args[0].clone(), format, args[2].clone()]
     let source = analysis_source(input, token.fd)?
     let out = resample(source, fi, fo, token.fd, false)?
     check_cancel(token.fd)?

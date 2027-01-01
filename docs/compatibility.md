@@ -10,11 +10,12 @@ This feature reports digital samples only. No decoder, true-peak or loudness met
 
 ### Experiments outside the CLI
 
-On 2027-01-01 UTC, separate test executables built from the development tree based on `d7a0078` showed two limits. Neither changes the capabilities listed above.
+The following results come from separate test executables and generated data. The first trials used the development tree based on `d7a0078`. Later measurements identify the affected experiment. The CLI still exposes only the file analysis above for these tasks.
 
 | Synthetic test | Observation | Still open |
 | --- | --- | --- |
 | Final integer words and reconstruction | A 64-word pattern gave an estimate about 3.29 dB below an ideal sinc model. [Rounding can also change the result](audio/dynamics.md#true-peak). | No protective ceiling, analog peak or general export claim. |
+| [Stereo metering](audio/dynamics.md#loudness) and [spectrum](audio/signal.md#reading-a-spectrum), 2027-01-01 UTC | All three source widths passed synthetic conversion and meter checks. On a generated 96 kHz file the two meters differed by about 13 LU at 23 kHz. Partial bands summed to the reference power. | Results depend on the chosen filters and windows. No programme, conformance, listening or hardware claim. |
 | [Local codec comparison](audio/codecs.md#local-comparison), 2027-01-01 UTC | Existing FFmpeg 6.1.1-3ubuntu5 preserved 16-bit and packed 24-bit integers in the generated FLAC cases. Its 32-bit inputs lost precision at all four rates. | External tool only. No native decoder, encoded output, receiver, loss recovery or listener claim. |
 | [Reconstruction bounds](performance.md#reconstruction-cost) on synthetic stereo, based on `b264509`, 2027-01-01 UTC | The independent short-vector checks bounded the largest normalized peak difference at 0.00004002 for this model. One alternating pattern peaked at 0.646506 in the model and about 0.864098 under ideal sinc. | A narrow calculation interval for one waveform model cannot establish a general ceiling. The serial reference stays test-only. |
 | Simulated 48 kHz stereo duplex with a 32-frame period and 128-frame buffer | With a full write accepted and cancellation inside it, the native loop submitted 128 playback and 32 capture frames. A trial limited to one period with extra cancellation checks submitted 32 and zero. | Only the trial stopped before the peer read. Native behavior is unchanged. Physical queues, timing and device recovery remain unverified. |

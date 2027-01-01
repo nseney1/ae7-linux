@@ -3,12 +3,14 @@ import cmath
 import json
 import math
 from pathlib import Path
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from peaks import FACTORS, SCALE, convolution
-from quality_build import build
+from quality_build import ROOT, build
 
 
 # Derive via the normalized analog peaking prototype and bilinear
@@ -44,12 +46,47 @@ CASES = {"impulse": [1]+[0]*64, "last": [0]*64+[1], "step": [1]*65,
          "edges": [0]*60+[-1, 1, 1, 1, -1]}
 
 
+def fit_reference(raw, weights):
+    # Full integer scatter followed by the declared four-frame crop.
+    n = len(raw)//4
+    sums = [0]*(2*(n+8))
+    center = 160-2*sum(weights)
+    for i, (word,) in enumerate(struct.iter_unpack("<h", raw)):
+        sums[i+8] += center*word
+        for d, w in zip((1, 2, 4), weights, strict=True):
+            sums[i+8-2*d] += w*word
+            sums[i+8+2*d] += w*word
+
+    def rounded(value):
+        count, remainder = divmod(value, 160)
+        return count + int(remainder > 80 or (remainder == 80 and count % 2))
+
+    return struct.pack(f"<{2*n}h", *map(rounded, sums[8:-8]))
+
+
+def fit_peaks(raw, rate):
+    frame = list(struct.iter_unpack("<hh", raw))
+    return [max(map(abs, convolution([x << 16 for x in side], FACTORS[rate])))
+            for side in zip(*frame, strict=True)]
+
+
 class Filter(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = tempfile.TemporaryDirectory()
         cls.addClassCleanup(root.cleanup)
+        cls.root = Path(root.name)
         cls.binary = build(Path(root.name), "filter")
+
+    def test_seating_filter_end(self):
+        # Symmetric tap pair at +/-2, retaining aligned frames only.
+        raw = bytes(8)+bytes.fromhex("00000080")
+        (self.root/"source").write_bytes(raw)
+        (self.root/"oracle").write_bytes(bytes.fromhex("000000fc0000000000000088"))
+        r = subprocess.run([self.binary, "fit", "48000", "3", "0", "5", "0"], cwd=self.root,
+                           env={}, capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        self.assertEqual(json.loads(r.stdout)["verified"], 3)
 
     def trial(self, mode, signal="impulse", rate=48000, slot="FL", error=None):
         result = subprocess.run([self.binary, mode, signal, str(rate), slot],
@@ -66,6 +103,78 @@ class Filter(unittest.TestCase):
         self.assertLessEqual(output["max_state"], 2)
         self.assertLessEqual(output["tail_energy"], 1e-48)
         return output, output["left" if slot == "FL" else "right"]
+
+    def check_fit(self, raw, rate, weights):
+        oracle = fit_reference(raw, weights)
+        (self.root/"source").write_bytes(raw)
+        (self.root/"oracle").write_bytes(oracle)
+        r = subprocess.run([self.binary, "fit", str(rate), str(len(raw)//4), *map(str, weights)],
+                           cwd=self.root, env={}, capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        row = json.loads(r.stdout)
+        before, after = fit_peaks(raw, rate), fit_peaks(oracle, rate)
+        self.assertEqual(row["verified"], len(raw)//4)
+        self.assertEqual(row["start"], 4 if any(weights) else 0)
+        self.assertEqual(row["factor"], FACTORS[rate])
+        self.assertIs(row["qualified"], False)
+        for key, values in (("before", before), ("after", after)):
+            for i in (0, 1):
+                self.assertAlmostEqual(row[key][i], values[i], delta=1e-11)
+        worse = any(a > b+1e-12 for a, b in zip(after, before, strict=True))
+        self.assertEqual(row["headroom_loss"], worse)
+        self.assertEqual(row["above_unit"], [x > 1 for x in after])
+        self.assertEqual((self.root/"source").read_bytes(), raw)
+        self.assertEqual((self.root/"oracle").read_bytes(), oracle)
+        return row
+
+    def test_realized_fit_and_margin(self):
+        study = subprocess.run([sys.executable, "-B", ROOT/"tests/headphone.py", "--trial", "fit-stable"],
+                               cwd=self.root, capture_output=True, stdin=subprocess.DEVNULL, timeout=5)
+        self.assertEqual((study.returncode, study.stderr), (0, b""))
+        result = json.loads(study.stdout)
+        for method, sequence in (("simple", [8, 5, 9, 8, 7, 2, -9]),
+                                 ("flexible", [-9, -7, -9, -1, 3, -2, 6])):
+            weights = result[method]["weights"]
+            # A much louder unchanged channel can hide the loss on FR.
+            raw = b"".join(struct.pack("<hh", -32768 if n == 3 else 0, x)
+                           for n, x in enumerate(sequence))
+            row = self.check_fit(raw, 48000, weights)
+            self.assertLess(max(row["after"]), max(row["before"]))
+            self.assertGreater(row["after"][1], row["before"][1])
+            self.assertTrue(row["headroom_loss"])
+            for rate in FACTORS:
+                cases = [[(-32768, 32767)], [(0, 0)]*5+[(16000, 0)]+[(0, 0)]*5,
+                         [(-32768, 32767), (0, 1), (1, -2)]*23+[(0, 80)]]
+                for sequence in cases:
+                    raw = b"".join(struct.pack("<hh", *pair) for pair in sequence)
+                    self.check_fit(raw, rate, weights)
+        for weights in ((0, 0, 0), (0, 0, 8), (1, 2, 4)):
+            self.check_fit(struct.pack("<hh", 10, -10)*4096 + bytes(4), 48000, weights)
+
+    def test_filter_refusals(self):
+        def reject(args, error, env=None):
+            r = subprocess.run([self.binary, "fit", *map(str, args)], cwd=self.root, env=env or {},
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            self.assertEqual((r.returncode, r.stderr, r.stdout), (1, error+"\n", ""))
+        for weights in ((0, 1), (0, 0, 9), (5, 4, 0), ("00", 1, 0), (1, 0, -1), (0, 0, 1, "live")):
+            reject([48000, 1, *weights], "invalid fit")
+        reject([192000, 1, 0, 1, 0], "invalid fit")
+        args = [48000, 4097, 0, 2, 0]
+        (self.root/"source").write_bytes(bytes(4097*4))
+        (self.root/"oracle").write_bytes(bytes(4097*4-1)+b"\1")
+        reject(args, "fit mismatch")
+        for fault in ("interrupt", "calculation"):
+            env = dict(LD_PRELOAD=str(ROOT/"build/analysis_io.so"), ANALYSIS_FAULT=fault)
+            reject(args, "canceled by signal 2", env)
+
+    def test_smaller_peak_still_above_full_scale(self):
+        raw = b"".join(struct.pack("<hh", i*6397%65536-32768, 32767-i*2953%65536)
+                       for i in range(4097))
+        row = self.check_fit(raw, 88200, (2, 5, 0))
+        self.assertFalse(row["headroom_loss"])
+        self.assertGreater(min(row["after"]), 1)
+        self.assertEqual(row.get("above_unit"), [True, True])
+        self.assertIs(row["qualified"], False)
 
     def test_impulse_and_unstable_rounding(self):
         _, actual = self.trial("cut")

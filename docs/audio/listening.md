@@ -29,6 +29,8 @@ Electrical measurement at the jack leaves pad and ear coupling unmeasured. Recor
 
 [A stereo and spatial comparison](https://aes.org/publications/elibrary-page/?id=21564) found different preferred responses for the tested content. [A 2026 adaptive listening study](https://aes.org/publications/elibrary/elibrary-page/?id=23157) combined listeners’ choices with model-predicted attributes. Neither establishes a target for the DT 1990 PRO with Elite Velour pads. [Hilgemann and Jax](https://www.iks.rwth-aachen.de/fileadmin/publications/hilgemann26a.pdf) study a lower-cost IIR approximation to a hear-through filter. Their result is relevant to filter design and requires separate evidence for open-back headphones.
 
+**Keep both ears in each test.** On invented responses a correction reduced the average squared error from 0.871 to 0.171 dB² across three unseen placements. Yet one ear got worse by 0.832 dB². The [seating experiment](../performance.md#seating-experiment) rejected it. In a separate test, more uncertainty erased an apparent benefit. Record the spread and check each ear even if the average looks promising.
+
 ## Spatial
 
 Start by identifying who already rendered the mix. A binaural game can include directional filtering in its stereo output. Adding a second renderer changes the timing, spectrum and level differences between ears. The CLI comparison declares `none`, `external` or `card`. It cannot inspect the game engine. Change one renderer at a time and preserve a stereo reference.

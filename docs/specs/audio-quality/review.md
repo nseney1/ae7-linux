@@ -16,6 +16,8 @@ The [lookahead comparison](lookahead.md) distinguishes per-update, aligned-perio
 
 The [two-pass trial](targets.md) retains failed alias and target checks. A peak beyond the final complete loudness hop can still disqualify an output. A changed set of gated blocks can move the achieved value. An unknown allowance remains a refusal even if all stored and reconstructed values fit. The longer peak loop now checks interruption during reconstruction.
 
+The [seating study](seating.md) rejected both candidates despite better average errors when one withheld ear worsened. The filter checks separately expose a loss on the quieter side and a peak still above full scale after a reduction. Every result remains synthetic and unqualified.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.

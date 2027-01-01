@@ -1,10 +1,14 @@
 """Q11 synthetic rejection experiment. No device or owner measurements."""
+import cmath
 import itertools
 import json
+import math
 import statistics
 import subprocess
 import sys
 import unittest
+
+import seating
 
 
 # Seven half-octave log-magnitude deviations from an arbitrary zero target.
@@ -69,7 +73,14 @@ def assess(held, left, right, margin_change=0, added_delay=0):
     return "improved"
 
 
-def experiment(case):
+def experiment(case, method=None):
+    if case.startswith("fit-"):
+        try:
+            return seating.study(case[4:], method)
+        except ValueError as error:
+            sys.exit(str(error))
+    if method is not None:
+        sys.exit("unknown method")
     if case not in {"stable", "overfit", "null", "balance", "delay", "headroom"}:
         sys.exit("unknown trial")
     training = [seat(PEAK, x) for x in (-.15, 0, .15)]
@@ -98,6 +109,96 @@ class Seating(unittest.TestCase):
         self.assertEqual(row["masked"], [3, 4])
         self.assertEqual(row["flexible"], "no useful fit")
 
+    def test_uncertainty_can_reverse_an_improvement(self):
+        row = self.trial("fit-uncertain")
+        for method in ("simple", "flexible"):
+            result = row[method]
+            self.assertGreater(result["worst_nominal"], .25)
+            self.assertLess(result["worst_lower"], .25)
+            self.assertEqual(result["decision"], "uncertain benefit")
+
+    def test_full_seating_holdout(self):
+        stable = self.trial("fit-stable")
+        uncertain = self.trial("fit-uncertain")
+        change = self.trial("fit-one-ear")
+        self.assertEqual((stable["training"], stable["held"]), (5, 3))
+        self.assertIs(stable["qualified"], False)
+        for method in ("simple", "flexible"):
+            base = stable[method]
+            self.assertEqual(base["decision"], "synthetic improvement")
+            for run in (uncertain, change):
+                self.assertEqual(run[method]["weights"], base["weights"])
+                self.assertEqual(run[method]["training_loss"], base["training_loss"])
+            self.assertEqual(uncertain[method]["worst_nominal"], base["worst_nominal"])
+            self.assertGreaterEqual(base["worst_lower"], .25)
+            self.assertLess(change[method]["held_mse"], change["dry_mse"])
+            self.assertLess(change[method]["worst_nominal"], 0)
+            self.assertEqual(change[method]["decision"], "held-out loss")
+        self.assertLessEqual(stable["flexible"]["training_loss"], stable["simple"]["training_loss"])
+        print("Q11 held (dry, simple, flexible)", stable["dry_mse"],
+              stable["simple"]["held_mse"], stable["flexible"]["held_mse"])
+
+    def test_single_method_control(self):
+        both = self.trial("fit-stable")
+        for method in ("dry", "simple", "flexible", "other"):
+            r = subprocess.run([sys.executable, "-B", __file__, "--trial", "fit-stable", method],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            if method == "other":
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, b"", b"unknown method\n"))
+                continue
+            self.assertEqual((r.returncode, r.stderr), (0, b""))
+            out = json.loads(r.stdout)
+            keep = {"dry_mse", "training", "held", "qualified"}
+            if method != "dry":
+                keep.update({"masked", method})
+            self.assertEqual(out, {k: v for k, v in both.items() if k in keep})
+
+    def test_robust_bound(self):
+        # Independent complex tap response and adverse endpoint enumeration.
+        # The planted input has one common uncertainty radius per record.
+        stable = self.trial("fit-stable")
+        for method in ("simple", "flexible"):
+            report = stable[method]
+            weights = report["weights"]
+            self.assertEqual(len(weights), 3)
+            self.assertTrue(all(type(x) is int and x >= 0 for x in weights))
+            self.assertLessEqual(sum(weights), 8)
+            taps = [0]*9
+            taps[4] = 160-2*sum(weights)
+            for d, value in zip((1, 2, 4), weights, strict=True):
+                taps[4-d] = taps[4+d] = value
+            changes = []
+            for i in range(33):
+                f = sum(x*cmath.exp(-1j*math.pi*i*n/32) for n, x in enumerate(taps))/160
+                changes.append(20*math.log10(abs(f)))
+            self.assertGreater(min(changes), -2)
+            self.assertLessEqual(max(changes), 1e-12)
+            worst = []
+            for offset in (-.12, .03, .17):
+                for ear in (-.05, .05):
+                    values = [1.6*math.exp(-((i-15)/9)**2) + .55*math.exp(-((i-29)/7)**2)
+                              + offset+ear for i in range(33)]
+                    worst.append(min(ear_mse([v+e for v in values], [0]*33) -
+                                     ear_mse([v+e for v in values], changes) for e in (-.1, .1)))
+            self.assertAlmostEqual(report["worst_lower"], min(worst), delta=1e-12)
+
+    def test_study_guards(self):
+        for case, error in (("fit-overlap", "repeated placement"), ("fit-duplicate", "repeated placement"),
+                            ("fit-swap", "invalid ear labels"), ("fit-empty", "missing placements"),
+                            ("fit-missing", "invalid response"), ("fit-invalid", "invalid uncertainty"),
+                            ("fit-nonfinite", "invalid response"), ("fit-other", "unknown trial")):
+            proc = subprocess.run([sys.executable, "-B", __file__, "--trial", case],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (1, b"", (error+"\n").encode()))
+        for case, reason in (("fit-null", "no useful fit"), ("fit-variable", "no useful fit"),
+                             ("fit-unequal", "balance loss"), ("fit-late", "delay loss"),
+                             ("fit-peak", "headroom loss")):
+            out = self.trial(case)
+            self.assertEqual(out["flexible"]["decision"], reason)
+            if case in ("fit-null", "fit-variable"):
+                self.assertIn(15, out["masked"])
+                self.assertEqual(out["flexible"]["weights"], [0,0,0])
+
     def test_withheld_positions(self):
         row = self.trial("overfit")
         self.assertLess(row["training_mse"], row["dry_training_mse"])
@@ -118,7 +219,7 @@ class Seating(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--trial":
-        print(json.dumps(experiment(sys.argv[2])))
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "--trial":
+        print(json.dumps(experiment(*sys.argv[2:])))
         sys.exit(0)
     unittest.main()

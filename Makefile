@@ -59,6 +59,8 @@ test-quality: build/version.blood build/sound.so build/analysis_io.so build/pcm.
 	python3 -B tests/spatial.py
 	python3 -B tests/codecs.py
 	python3 -B tests/restoration.py
+	python3 -B tests/period.py
+	python3 -B tests/quality_cost.py --test
 
 build/ae7-receiver-test: Makefile package.blood build/version.blood $(wildcard src/*.blood) tests/receiver.blood.in tests/build_receiver.py tests/sound.c tests/pcm.c | build
 	python3 tests/build_receiver.py

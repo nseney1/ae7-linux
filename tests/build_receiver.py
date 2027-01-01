@@ -10,13 +10,16 @@ import subprocess
 import tempfile
 
 
-def build():
-    output = Path("build/ae7-receiver-test").resolve()
+def build(output=Path("build/ae7-receiver-test"), *, overlay=None):
+    output = output.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copytree("src", root / "src", ignore=shutil.ignore_patterns("receiver.blood"))
         shutil.copyfile("tests/receiver.blood.in", root / "src/receiver.blood")
         shutil.copyfile("build/version.blood", root / "src/version.blood")
+        if overlay is not None:
+            audio = root / "src/audio.blood"
+            audio.write_text(overlay(audio.read_text()))
         manifest = Path("package.blood").read_text()
         link = 'Link { libs: ["asound"] }'
         if manifest.count(link) != 1:
@@ -26,11 +29,13 @@ def build():
         (root / "package.blood").write_text(manifest.replace(
             link, 'Link { c_sources: ["pcm.c", "sound.c"], libs: ["asound", "dl"] }'))
         subprocess.run(["blood", "build", "--offline", "--symbols", "-o", output], cwd=root,
-                       env=dict(os.environ, BLOOD_OFFLINE="1"), check=True, timeout=150)
+                       env=dict(os.environ, BLOOD_OFFLINE="1", BLOOD_CPU="generic", BLOOD_CC="clang-19"),
+                       check=True, timeout=150)
         # Confirm the test executable itself defines the simulated boundaries.
         symbols = subprocess.check_output(["nm", "--defined-only", output], timeout=5, text=True)
         defined = {line.split()[-1] for line in symbols.splitlines() if line.split()}
-        required = {"snd_ae7_receiver_channels", "snd_pcm_open_lconf", "open", "ioctl"}
+        required = {"snd_ae7_receiver_channels", "snd_pcm_open_lconf", "open", "ioctl",
+                    "snd_pcm_writei", "snd_pcm_readi", "snd_pcm_state", "snd_pcm_drain", "snd_pcm_drop"}
         if required - defined:
             raise ValueError(f"missing linked test doubles {required - defined}")
 

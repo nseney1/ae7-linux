@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 import sys
 import unittest
@@ -31,6 +32,76 @@ class CpuAudit(unittest.TestCase):
         self.assertNotIn("/tmp/", result.stdout)
         return json.loads(result.stdout)
 
+    def test_reader_comparison(self):
+        self.compare_reader("scalar")
+
+    def test_lane_comparison(self):
+        self.compare_reader("lanes")
+
+    def compare_reader(self, mode):
+        if os.path.lexists("/dev/snd") or not os.geteuid():
+            self.skipTest("requires an ordinary account without /dev/snd")
+        args = [] if mode == "scalar" else ["--lanes"]
+        result = subprocess.run([sys.executable, "-B", "tests/reader_cost.py", "--runs", "4", *args],
+                                cwd=ROOT, capture_output=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"/tmp/", result.stdout)
+        self.assertNotIn(str(Path.home()).encode(), result.stdout)
+        report = json.loads(result.stdout)
+        control, trial = (report["sha256"][k] for k in ("control", "trial"))
+        self.assertEqual(control, hashlib.sha256(CLI.read_bytes()).hexdigest())
+        self.assertNotEqual(control, trial)
+        self.assertEqual(report["variant"], mode)
+        self.assertEqual(report["exact_markers"], 36)
+        # Both byte orders on all lanes and one scalar word after a vector.
+        self.assertEqual(report["lanes"], 16)
+        self.assertEqual(report["tails"], [0, 1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(report["near_markers"], 64)
+        self.assertEqual({row["case"] for row in report["analysis"]},
+                         {"startup", "one", "tail", "second", "silence", "full", "prefix", "wide24"})
+        self.assertEqual({row["case"] for row in report["native"]},
+                         {"status", "duplex", "preview24", "program16", "program24", "program32"})
+        for row in report["analysis"] + report["native"]:
+            self.assertEqual(len(row["observations"]), 4)
+            self.assertEqual(len(row["warmup"]), 2)
+        for row in report["native"]:
+            self.assertEqual(row["before"]["binary"], control)
+            self.assertEqual(row["current"]["binary"], trial)
+            self.assertEqual(row["current"]["sample_calls"], row["before"]["sample_calls"])
+            if row["case"].startswith("program"):
+                self.assertEqual(len(row["accepted_sha256"]), 64)
+
+    def test_observations(self):
+        digest = hashlib.sha256(CLI.read_bytes()).hexdigest()
+        data = self.invoke("--case", "duplex", "--runs", "4", "--observations",
+                           "--compare", CLI, "--sha256", digest)
+        if os.path.lexists("/dev/snd"):
+            return
+        self.assertEqual(len(data), 2)
+        for row, calls in zip(data, (2613, 752), strict=True):
+            self.assertEqual(len(row["warmup"]), 2)
+            self.assertEqual(len(row["observations"]), 4)
+            for i, pair in enumerate(row["warmup"] + row["observations"]):
+                self.assertEqual(pair["order"], ["before", "current"][::1 if i%2 == 0 else -1])
+                for name in pair["order"]:
+                    obs = pair[name]
+                    self.assertEqual(obs["sample_calls"], calls)
+                    self.assertGreaterEqual(obs["polls"], calls//2)
+                    self.assertEqual(obs["voluntary"] + obs["involuntary"], obs["switches"])
+                    self.assertGreaterEqual(min(obs["minor_faults"], obs["major_faults"]), 0)
+                    self.assertNotIn("binary", obs)
+            for name in ("current", "before"):
+                values = [p[name]["cpu_ms"] for p in row["observations"]]
+                self.assertEqual(row[name]["cpu_ms"], round(median(values), 4))
+                self.assertEqual(row[name]["binary"], digest)
+
+    def test_no_observations_outside_cpu_audit(self):
+        result = subprocess.run([sys.executable, "-B", "tests/benchmark.py", "--observations"],
+                                cwd=ROOT, text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--observations requires --cpu", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_earlier_artifact_must_be_explicit_and_matched(self):
         self.invoke("--compare", CLI, error="supply --compare and --sha256 together")
         self.invoke("--compare", CLI, "--sha256", "a" * 64, error="comparison binary hash mismatch")
@@ -47,6 +118,8 @@ class CpuAudit(unittest.TestCase):
                          [("stereo", "short"), ("stereo", "period")])
         for row, calls in zip(result, (1314, 376), strict=True):
             self.assertEqual(row["runs"], 4)
+            self.assertNotIn("observations", row)
+            self.assertNotIn("warmup", row)
             self.assertEqual(row["matched_pairs"], 4)
             self.assertIn("paired_cpu_delta_ms", row)
             for key in ("before", "current"):

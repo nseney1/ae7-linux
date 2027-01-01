@@ -48,6 +48,7 @@ test-analysis: build/ae7 build/analysis_io.so build/pcm.so
 
 test-quality: build/version.blood build/sound.so build/analysis_io.so build/pcm.so
 	python3 -B tests/peaks.py
+	python3 -B tests/band.py
 	python3 -B tests/spectrum.py
 	python3 -B tests/render.py
 	python3 -B tests/resample.py

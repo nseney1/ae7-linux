@@ -2,6 +2,18 @@
 
 **2027-01-01 UTC, development tree.** The [task register](tasks.md) separates the public file analyzer, disposable research fixtures and blocked hardware and release gates. The results below use generated inputs. No device permission, media, reference recordings, new dependency, service, installation, publication or change in licensing was required.
 
+## Work after the first merge
+
+The first five commits through `a0bd9a4f811d13388c345455ebdb90f2bdc6bbd2` reached `dev` as `b2645097ba73c879409cd93da4cc5b3a53e2140e` in [pull request 1](https://github.com/nseney1/ae7-linux/pull/1). Their tree IDs matched. On 2027-01-01 UTC, work on `feature/offline-reconstruction` started there with seven generated inputs copied byte-for-byte to `build/pre-reconstruction-e114114f-b598-4aab-b78e-6e6b374b1eb4/` using non-source suffixes. The [continuous reconstruction follow-up](band-model.md) and [duplex service measurements](duplex.md) report their own first failures, controls and machine limits. These checks leave the public schema and live behavior intact. Earlier evidence below retains its original identities.
+
+### Follow-up verification
+
+* The first staged [reconstruction](band-model.md) check failed `Package.test_package` because a guide linked to an unpackaged specification. Installed guides now refer to installed pages, with source-only paths shown separately. Both five-test package suites passed. The complete staged retry for `619faf3` passed 389 Python and three Blood tests, zero lint findings, in 246.82 seconds.
+* The [duplex check](duplex.md) for `033aa2b` passed 394 Python and three Blood tests, zero lint findings, in 288.76 seconds. Both checks used separate temporary exports of the exact staged files and covered the adapter and both archive suites. No installation was performed.
+* The [native cost study](native-cost.md) compares the accepted CLI with its predecessor and two disposable builds. The 24-bit preview regression persisted. Neither substitution met the stated criteria. No timing threshold was added to CI.
+* The [codec run](codec.md) records the external tool, metadata checks, first failure, per-rate measurements, tandem error and CPU on 2027-01-01 UTC. Four losses of precision and four deliberately dropped pages failed comparison. The project adds no decoder dependency.
+* The staged native-cost and codec commits `eb9466e` and `c05e7db` passed 398 and 402 Python tests in 366.49 and 331.66 seconds respectively, each with three Blood tests, zero lint findings, both components and both package suites. The [meter comparison](meter-comparison.md) gives the next serial results, including the differences in the transition band.
+
 ## Offline analysis
 
 The checkout was clean on `main` at `d7a00784384ef3aaf0ce1d065139ca5f225c407c`. Work continued locally on `feature/offline-audio-quality` at that base. The [progress digest command](../progress.md#inputs-and-offline-verification) gave `68b801b22da3690c94125b821a21f8be1e413842a4cdb5f514e71d54c4d28520` before edits and `0dde77b411b8abef5d2790a99b9aed16b189abb720d215f135ee45c24afdc879` at the first offline checkpoint. It includes untracked implementation inputs. Other guides and local Aegis configuration are outside its scope. The narrower [review-time command](../handoff.md#read-and-verify) gave `d27cdd0588c31045269bc61bb4895a553c8f21bb4a335e5d63ea2937eb89f4a2` before edits. The original P0 still hashes to `9ed1a0231437d3f2cb646d8eec9426741e5c58fd8d59634a545ed8115af4280d`. The review at `e3b6c7a` depended on additional files. The implemented native checkpoint was `8958166` with later corpus changes in `tools/corpus.py` and `tests/test_corpus.py`.
@@ -10,7 +22,11 @@ The ordinary account had uid 1000 and no `/dev/snd`. Linux x86-64, kernel `7.0.0
 
 ### Current verification
 
-The latest input digest is `029fc17ff23f7412d6192e4a1f78316d83b24fb2f8c20f792aa08cb61e38eb36` using the [progress command](../progress.md#inputs-and-offline-verification) with the same base revision and toolchain. The only public extension remains Q01–Q02. For Q03, Q09 and Q10 see [the measured counterexample and output failure history](peak-budget.md). Q16 remains blocked in the [native control](#one-period-trial). The [paired benchmark](#peak-and-duplex-process-costs) includes the cost of the extra checks. The shipping executables and hardware permissions are unchanged.
+Follow [the later development work](#work-after-the-first-merge) for the added fixtures and costs. Those changes leave the installed executable code unchanged. Documentation in the CLI package has changed since the [first delivery](#first-delivery-verification). Compare the archive hash of the actual build before drawing a package conclusion.
+
+### First delivery verification
+
+The first delivery input digest was `029fc17ff23f7412d6192e4a1f78316d83b24fb2f8c20f792aa08cb61e38eb36` using the [progress command](../progress.md#inputs-and-offline-verification) with the same base revision and toolchain. The only public extension remains Q01–Q02. For Q03, Q09 and Q10 see [the measured counterexample and output failure history](peak-budget.md). Q16 remains blocked in the [native control](#one-period-trial). The [paired benchmark](#peak-and-duplex-process-costs) includes the cost of the extra checks. The shipping executables and hardware permissions are unchanged.
 
 The first rerun at inputs `0dde77b411b8abef5d2790a99b9aed16b189abb720d215f135ee45c24afdc879` passed 356 Python tests and three Blood tests. Seven earlier generated inputs and outputs remain under `build/pre-period-YHdQtcSo/` with non-source suffixes. The next run, `build/quality-suite-rSsS7ob3`, passed 373 Python tests, but the later export close tests were introduced after its export group. The full rerun on the final inputs, `build/quality-suite-LtrV127Z`, passed 375 Python tests in 37 groups, including nine desktop tests and five for each package. Three Blood tests passed, one cached. Lint reported zero findings. The final documentation check covered 21 CLI and three desktop signatures, 559 links, 88 topics and 82 sources. The quality search returned 13 topics. Both kernel checker consumers retained the expected results with and without levels. Layer 1 reported 41/41 passed with 40 unverified, including missing syntax drivers. The read-only Git directory prevented ambient telemetry. Aegis outcome claims are separate from verification and permission.
 
@@ -57,7 +73,7 @@ The checks include both rails, channel order, one silent side, full length, fina
 
 ### Reproduction and artifacts
 
-The following figures describe the first analyzer build. For later inputs use [the current record](#current-verification) and its archive directory.
+The following figures describe the first analyzer build. For later inputs use [the first delivery record](#first-delivery-verification) and its archive directory.
 
 The first offline checkpoint passed 356 Python tests across 35 invocations, including 92 analyzer and quality tests, nine desktop tests and five tests for each package. Blood reported three passes, one cached, and zero lint findings. Its documentation checks covered 21 CLI and three adapter signatures and 519 links. The complete corpus has 88 topics and 82 sources. The analyzer and experimental groups are included in `make test`. Local log `build/quality-suite-8Tpl641J` follows the earlier 354-test run `build/quality-suite-HmN3kJvl` before the two multi-seed cases. A prior run stopped during the adapter check because a new documentation link preceded its target. Once the page existed, both link checks and the complete reruns passed.
 

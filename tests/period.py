@@ -1,12 +1,19 @@
 """Q16 synthetic duplex only. No host devices or live qualification."""
 import hashlib
+import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
 from build_receiver import build
 from cli import Fixture
+
+
+SETTINGS = ((44100, "S16_LE", 32, 128), (48000, "S32_LE", 43, 129),
+            (88200, "S16_LE", 128, 512), (96000, "S32_LE", 512, 1024))
 
 
 def candidate(code):
@@ -28,11 +35,66 @@ def candidate(code):
         ("let finished = playback_finished(output.handle, output.draining)?",
          f"{guard}\n                let finished = playback_finished(output.handle, output.draining, "
          f"fds[0].fd, fds[1])?\n                {guard}"),
+        ('fail Error { message: "$message (playback=${output.frames} capture=${input.frames})$stopping" }',
+         'let pending = std.num.min(output.frames, plan.buffer)\n'
+         '                let ring = if input.handle == 0 { 0u64 } else { plan.buffer }\n'
+         '                let bounds = "possible ring frames before stop playback=0..$pending '
+         'capture=0..$ring capacity=${plan.buffer}"\n'
+         '                let race = "revocation can race one request of up to ${plan.period} frames, '
+         'downstream delay unknown"\n'
+         '                fail Error { message: "$message (playback=${output.frames} '
+         'capture=${input.frames})\\n$bounds\\n$race$stopping" }'),
     ):
         if code.count(old) != 1:
             raise ValueError(f"review Q16 trial anchor {old}")
         code = code.replace(old, new)
     return code
+
+
+class PeriodCost(unittest.TestCase):
+    def test_command(self):
+        result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("period_cost.py"),
+                                 "--runs", "2"], capture_output=True, timeout=360)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"/tmp/", result.stdout)
+        self.assertNotIn(str(Path.home()).encode(), result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual([tuple(row["settings"]) for row in report["workloads"]], list(SETTINGS))
+        for row in report["workloads"]:
+            rate, fmt, period, buffer = row["settings"]
+            count = (rate + period-1)//period
+            self.assertEqual(len(row["warmup"]), 2)
+            self.assertEqual(len(row["observations"]), 2)
+            self.assertEqual(len(row["accepted_sha256"]), 64)
+            for pair in row["warmup"] + row["observations"]:
+                for name in ("control", "trial"):
+                    for mode in ("paced", "timed"):
+                        metrics = pair[mode][name]
+                        self.assertEqual(metrics["calls"], 2*count)
+                        self.assertGreater(metrics["peak_kib"], 0)
+                        self.assertGreaterEqual(metrics["wakes"], count)
+                        if mode == "paced":
+                            self.assertNotIn("turns", metrics)
+                            continue
+                        turns = metrics["turns"]
+                        self.assertEqual(len(turns), count)
+                        self.assertGreaterEqual(len(metrics["drain"]), 1)
+                        for i, key in enumerate(("wall_ns", "thread_ns")):
+                            ordered = sorted(t[i] for t in turns)
+                            summary = metrics[key]
+                            self.assertGreaterEqual(ordered[0], 0)
+                            for q in (50, 95, 99):
+                                self.assertEqual(summary[f"p{q}"], ordered[(count*q+99)//100-1])
+                            self.assertEqual(summary["max"], ordered[-1])
+                            self.assertEqual(summary["over_nominal"],
+                                             sum(x*rate > 10**9*period for x in ordered))
+            self.assertEqual(list(row["observations"][0]["timed"]), ["control", "trial"])
+            self.assertEqual(list(row["observations"][1]["timed"]), ["trial", "control"])
+            self.assertEqual(set(row["paired_delta"]), {"timed", "paced", "control_clock", "trial_clock"})
+            for fields in row["paired_delta"].values():
+                self.assertIn("cpu_ms", fields)
+                self.assertIn("wall_ms", fields)
+                self.assertIn("peak_kib", fields)
 
 
 class Period(Fixture):
@@ -51,7 +113,7 @@ class Period(Fixture):
         super().setUp()
         self.card(9)
 
-    def duplex(self, binary, case, period, buffer, error=""):
+    def duplex(self, binary, case, period, buffer, error="", *, rate=48000, fmt="S16_LE"):
         self.binary = binary
         run = Path(tempfile.mkdtemp(dir=self.root))
         log = run / "streams"
@@ -60,7 +122,8 @@ class Period(Fixture):
         env = dict(AE7_ROOT=str(self.root), AE7_LOG=str(self.log), AE7_EXPANDED="1",
                    AE7_CASE=case, AE7_PCM_LOG=str(log), AE7_BYTES=str(samples),
                    ALSA_CONFIG_PATH="/no/system/config")
-        args = ["pcm", "test", "duplex", "--period", str(period), "--buffer", str(buffer), "--apply"]
+        args = ["pcm", "test", "duplex", "--rate", str(rate), "--format", fmt,
+                "--period", str(period), "--buffer", str(buffer), "--apply"]
         result = self.invoke(args, env, "APPLY\n", None, True, -1)
         self.assertEqual(result.returncode, int(bool(error)), result.stderr)
         if error:
@@ -68,7 +131,9 @@ class Period(Fixture):
         else:
             self.assertEqual(result.stderr, "")
             for direction in ("playback", "capture"):
-                self.assertIn(f"{direction} frames=48000", result.stdout)
+                self.assertIn(f"{direction} frames={rate}", result.stdout)
+            peak = "1234,32768" if fmt == "S16_LE" else "2147483647,2147483648"
+            self.assertIn(f"capture frames={rate} peak={peak}", result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["ro 9", "rw 9"])
         lines = log.read_text().splitlines()
         self.assertEqual(lines[-2:], ["close capture", "close playback"])
@@ -86,13 +151,92 @@ class Period(Fixture):
         payload = samples.read_bytes() if samples.exists() else b""
         if case.startswith("period-"):
             play, capture = totals.values()
-            self.assertEqual(len(payload), play * 4)
+            self.assertEqual(len(payload), play * (4 if fmt == "S16_LE" else 8))
             if error:
                 self.assertIn(f"(playback={play} capture={capture})", result.stderr)
                 self.assertEqual(lines[-4:-2], [f"drop capture frames={capture}", f"drop playback frames={play}"])
             else:
-                self.assertEqual((play, capture), (48000, 48000))
+                self.assertEqual((play, capture), (rate, rate))
         return attempts, lines, payload, result.stderr
+
+    def test_queued_stop(self):
+        for index, (rate, fmt, period, buffer) in enumerate(SETTINGS):
+            with self.subTest(rate=rate, fmt=fmt, period=period):
+                case, error = (("period-queued", "canceled by signal 2") if index % 2 else
+                               ("period-queued-guard", "mixer event invalidated transfer"))
+                attempts, lines, payload, msg = self.duplex(
+                    self.trial, case, period, buffer, error, rate=rate, fmt=fmt)
+                self.assertEqual(attempts[-1], ("playback", period, period))
+                self.assertEqual(len(attempts), 2*(buffer//period)+1)
+                self.assertNotIn("state", lines)
+                self.assertIn(f"(playback={buffer+period} capture={buffer})", msg)
+                self.assertIn(f"possible ring frames before stop playback=0..{buffer} "
+                              f"capture=0..{buffer} capacity={buffer}", msg)
+                self.assertIn(f"one request of up to {period} frames, downstream delay unknown", msg)
+                self.assertTrue(payload)
+
+    def test_asymmetric_readiness(self):
+        for rate, fmt, period, buffer in SETTINGS:
+            reference = self.duplex(self.control, "period-full", period, buffer, rate=rate, fmt=fmt)[2]
+            for withheld, case in enumerate(("period-wait-output", "period-wait-input")):
+                with self.subTest(rate=rate, fmt=fmt, period=period, case=case):
+                    _, lines, payload, _ = self.duplex(self.trial, case, period, buffer, rate=rate, fmt=fmt)
+                    self.assertEqual(payload, reference)
+                    totals = [0, 0]
+                    offered = []
+                    simultaneous = single = 0
+                    for line in lines:
+                        if line.startswith("turn "):
+                            self.assertFalse(offered, "a ready direction did not get its turn")
+                            _, turn, play, capture = line.split()
+                            ready = [int(play), int(capture)]
+                            if max(totals) < rate:
+                                expected = [1, 1]
+                                if int(turn) % 4:
+                                    expected[withheld] = 0
+                                    single += 1
+                                else:
+                                    simultaneous += 1
+                                self.assertEqual(ready, expected)
+                            offered = [i for i in (0, 1) if ready[i] and totals[i] < rate]
+                        elif line.startswith("io "):
+                            _, side, request, accepted = line.split()
+                            index = ("playback", "capture").index(side)
+                            self.assertTrue(offered)
+                            self.assertEqual(offered.pop(0), index)
+                            self.assertEqual(int(request), min(period, rate-totals[index]))
+                            self.assertEqual(request, accepted)
+                            totals[index] += int(accepted)
+                    self.assertFalse(offered)
+                    self.assertEqual(totals, [rate, rate])
+                    self.assertGreater(simultaneous, 0)
+                    self.assertGreater(single, simultaneous)
+
+    def test_starved_direction(self):
+        for case, stalled in (("clock-write", "playback"), ("clock-read", "capture")):
+            with self.subTest(case=case):
+                _, _, _, msg = self.duplex(self.trial, case, 128, 512, f"PCM {stalled} timeout")
+                self.assertIn(f"{stalled}=0", msg)
+                self.assertNotIn("(playback=0 capture=0)", msg)
+                self.assertIn("downstream delay unknown", msg)
+
+    def test_queue_disclosure(self):
+        # Accepted is cumulative. With no hardware position there is no
+        # measured occupancy, and the capture queue may already contain data.
+        for case, playback, capture in (("period-ready", 0, 0), ("period-empty", 0, 0),
+                                        ("period-partial", 37, 0), ("period-read", 128, 128),
+                                        ("period-write", 128, 0), ("period-final", 48000, 47872),
+                                        ("period-drain", 48000, 47872)):
+            with self.subTest(case=case):
+                _, _, _, msg = self.duplex(self.trial, case, 128, 512, "canceled by signal 2")
+                self.assertIn(f"(playback={playback} capture={capture})\n"
+                              f"possible ring frames before stop playback=0..{min(512, playback)} "
+                              "capture=0..512 capacity=512\n"
+                              "revocation can race one request of up to 128 frames, downstream delay unknown",
+                              msg)
+        _, _, _, msg = self.duplex(self.trial, "period-guard", 43, 129, "mixer event")
+        self.assertIn("possible ring frames before stop playback=0..43 capture=0..129 capacity=129", msg)
+        self.assertIn("revocation can race one request of up to 43 frames, downstream delay unknown", msg)
 
     def test_duplex_stop(self):
         _, lines, samples, error = self.duplex(self.trial, "cancel-transfer", 32, 128,

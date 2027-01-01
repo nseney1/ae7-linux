@@ -1,4 +1,4 @@
-"""Continuous ideal sinc peak bounds for short synthetic integer vectors.
+"""Continuous peak bounds for short synthetic integer vectors.
 
 This independent offline oracle has no filter coefficients, time grid or
 floating-point arithmetic in common with the finite Blood interpolator.
@@ -32,11 +32,13 @@ _PI_LO, _PI_HI = _pi()
 
 @lru_cache(maxsize=512)
 def _sine(r, den):
-    """Enclose sin(pi*u)/pi for u = r/den in (0, 1/2], dyadic."""
+    """Enclose sin(pi*u)/pi for u = r/den in (0, 1/2], rational."""
     zlo = (_PI_LO*r)**2 // (UNIT*den**2)
     zhi = -(-(_PI_HI*r)**2 // (UNIT*den**2))
-    # t_0 = u exactly. Magnitudes decrease from the first term.
-    lo = hi = a = b = UNIT*r//den
+    # u is exactly representable on the original dyadic grid. The
+    # extra window evaluates it on that grid divided by 40.
+    lo = a = UNIT*r//den
+    hi = b = -(-UNIT*r//den)
     for j in range(1, 15):
         divisor = UNIT*(2*j)*(2*j+1)
         a, b = a*zlo//divisor, -(-b*zhi//divisor)
@@ -61,12 +63,61 @@ def _midpoint(terms, k, den):
     return small*s//UNIT, -(-large*t//UNIT)
 
 
+def _sinc(k, den):
+    """Enclose sinc(k/den) in fixed units for any positive denominator."""
+    whole, r = divmod(abs(k), den)
+    if not r:
+        return (0, 0) if whole else (UNIT, UNIT)
+    lo, hi = _sine(min(r, den-r), den)
+    lo, hi = lo*den//abs(k), -(-hi*den//abs(k))
+    return (-hi, -lo) if whole % 2 else (lo, hi)
+
+
+@lru_cache(maxsize=32768)
+def _band(k, den):
+    # Direct kernel at a rational offset. No normalization, frequency grid
+    # or choice of finite support from the candidate algorithm enters here.
+    s, t = _sinc(k, den)
+    if not s and not t:
+        return 0, 0
+    a, b = _sinc(k, den*40)
+    lo = max(0, a, -b)**8 // UNIT**7
+    hi = -(-max(-a, b)**8 // UNIT**7)
+    return min(s*lo, s*hi)//UNIT, -(-max(t*lo, t*hi)//UNIT)
+
+
+def band_kernel(k, den):
+    """Enclose sinc(t) sinc(t/40)^8 at t = k/den."""
+    if type(k) is not int or type(den) is not int or den <= 0:
+        raise ValueError("invalid kernel argument")
+    a, b = _band(abs(k), den)
+    return Fraction(a, UNIT), Fraction(b, UNIT)
+
+
+def _band_midpoint(terms, k, den):
+    lo = hi = 0
+    for index, x in terms:
+        a, b = _band(abs(k-index*den), den)
+        lo += x*(a if x > 0 else b)
+        hi += x*(b if x > 0 else a)
+    return max(0, lo, -hi), max(-lo, hi)
+
+
 def peak_interval(words, bits, *, budget=MAX_WORK):
     """Enclose sup |sum x[n] sinc(t-n)| in full-scale units, over real t.
 
     Maximum width is 2^-24 times the input sample peak. Reject rather than
     report a best-so-far value on work or dyadic precision exhaustion.
     """
+    return _enclose(words, bits, budget, _midpoint)
+
+
+def band_interval(words, bits, *, budget=MAX_WORK):
+    """Same peak search with the exact sinc(t) sinc(t/40)^8 model."""
+    return _enclose(words, bits, budget, _band_midpoint)
+
+
+def _enclose(words, bits, budget, midpoint):
     if (type(bits) is not int or bits not in (16, 24, 32)
             or not isinstance(words, (tuple, list)) or not 1 <= len(words) <= 128):
         raise ValueError("invalid peak vector")
@@ -79,7 +130,9 @@ def peak_interval(words, bits, *, budget=MAX_WORK):
     if not peak:
         return Fraction(0), Fraction(0)
 
-    terms = [(i, (x if i % 2 == 0 else -x)*UNIT) for i, x in enumerate(words) if x]
+    terms = [(i, x) for i, x in enumerate(words) if x]
+    if midpoint is _midpoint:
+        terms = [(i, (x if i % 2 == 0 else -x)*UNIT) for i, x in terms]
     total = sum(map(abs, words))
     # At distance >= D from the input, |y| <= total/(pi*D) < peak.
     distance = (total + 3*peak-1)//(3*peak)
@@ -90,6 +143,9 @@ def peak_interval(words, bits, *, budget=MAX_WORK):
 
     def add(k, den, left, right):
         # sinc(t) = integral_0^1 cos(pi*v*t) dv, so |y''| <= pi^2*total/3.
+        # The windowed model adds a factor of 1+8/1600 by the second
+        # moment of the convolution of its nine unit-area boxes. Both
+        # numerators are below ten. Both kernels are bounded by |sinc|.
         # Linear interpolation errs by at most sup|y''|/(8*den^2).
         error = -(-10*total*UNIT//(24*den**2))
         bound = max(left, right) + error
@@ -103,7 +159,7 @@ def peak_interval(words, bits, *, budget=MAX_WORK):
         _, k, den, left, right = heapq.heappop(heap)
         if den >= UNIT:
             raise ArithmeticError("peak budget exhausted")
-        lower, upper = _midpoint(terms, 2*k+1, 2*den)
+        lower, upper = midpoint(terms, 2*k+1, 2*den)
         best = max(best, lower)
         add(2*k, 2*den, left, upper)
         add(2*k+1, 2*den, upper, right)

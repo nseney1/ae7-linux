@@ -1,5 +1,6 @@
 """Matched Q03 and Q16 process costs. Synthetic inputs and linked devices only."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -128,30 +129,43 @@ class Timed(period.Period):
                             involuntary=after.ru_nivcsw - before.ru_nivcsw)
         return result
 
-    def profile(self, binary, case, reference, calls):
+    def profile(self, binary, case, reference, calls, settings=(48000, "S16_LE", 43, 129)):
         # AE7_PROFILE bypasses observed(), so this separate pass has no
         # attempt log and cannot stand in for the cancellation tests.
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            return self._profile(Path(tmp), binary, case, reference, calls, settings)
+
+    def _profile(self, run, binary, case, reference, calls, settings):
         self.binary = binary
-        run = Path(tempfile.mkdtemp(dir=self.root))
         self.log.write_text("")
         env = dict(AE7_ROOT=str(self.root), AE7_LOG=str(self.log), AE7_EXPANDED="1", AE7_CASE=case,
                    AE7_PCM_LOG=str(run / "streams"), AE7_BYTES=str(run / "accepted"),
                    ALSA_CONFIG_PATH="/no/system/config", AE7_PROFILE=str(run / "memory"))
-        args = "pcm test duplex --period 43 --buffer 129 --apply".split()
+        rate, fmt, frames, buffer = settings
+        args = ["pcm", "test", "duplex", "--rate", str(rate), "--format", fmt,
+                "--period", str(frames), "--buffer", str(buffer), "--apply"]
         result = self.invoke(args, env, "APPLY\n", None, True, -1)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         for side in ("playback", "capture"):
-            self.assertIn(f"{side} frames=48000", result.stdout)
+            self.assertIn(f"{side} frames={rate}", result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["ro 9", "rw 9"])
         lines = (run / "streams").read_text().splitlines()
-        self.assertIn("drain frames=48000 peak=32 channels=2", lines)
-        self.assertIn("drop capture frames=48000", lines)
+        words = struct.iter_unpack("<hh" if fmt == "S16_LE" else "<ii", reference)
+        peak = max(abs(x[0]) for x in words)
+        self.assertIn(f"drain frames={rate} peak={peak} channels=2", lines)
+        captured = "1234,32768" if fmt == "S16_LE" else "2147483647,2147483648"
+        self.assertIn(f"capture frames={rate} peak={captured}", result.stdout)
+        self.assertIn(f"drop capture frames={rate}", lines)
         self.assertEqual(lines[-2:], ["close capture", "close playback"])
         self.assertFalse(any(line.startswith("io ") for line in lines))
-        high, prep, loop, fixture, count, polls, wakes = map(int, (run / "memory").read_text().split())
+        summary, *trace = (run / "memory").read_text().splitlines()
+        high, prep, loop, fixture, count, polls, wakes = map(int, summary.split())
+        self.assertEqual(bool(trace), case == "period-timed")
+        self.turns = [tuple(map(int, t.split())) for t in trace]
         self.assertTrue(high > 0 and prep > 0 and loop >= fixture > 0)
         verify_stream((run / "accepted").read_bytes(), count, reference, calls)
-        return dict(self.metrics, peak_kib=high, calls=count, polls=polls, wakes=wakes)
+        return dict(self.metrics, peak_kib=high, calls=count, polls=polls, wakes=wakes,
+                    prep_ns=prep, loop_ns=loop, sample_ns=fixture)
 
     def paired(self, runs):
         for case, error in (("period-write", "canceled by signal 2"),
@@ -192,6 +206,27 @@ class Timed(period.Period):
                     accepted_sha256=hashlib.sha256(reference).hexdigest(), workloads=rows)
 
 
+@contextmanager
+def duplex_fixture():
+    p = Timed()
+    try:
+        # The linked builder inherits stdout. Keep its progress out of JSON.
+        output = os.dup(1)
+        try:
+            os.dup2(2, 1)
+            period.Period.setUpClass()
+        finally:
+            os.dup2(output, 1)
+            os.close(output)
+        p.setUp()
+        yield p
+    finally:
+        p.doCleanups()
+        period.Period.doClassCleanups()
+    if period.Period.tearDown_exceptions:
+        raise RuntimeError("fixture cleanup failed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=30)
@@ -208,23 +243,8 @@ def main():
                           "Nearest-rank elapsed p95. No deadlines, hardware or portable speed claims."])
     with tempfile.TemporaryDirectory() as tmp:
         report["q03"] = peaks(Path(tmp), runs)
-    p = Timed()
-    try:
-        # The linked builder inherits stdout. Keep its progress out of JSON.
-        output = os.dup(1)
-        try:
-            os.dup2(2, 1)
-            period.Period.setUpClass()
-        finally:
-            os.dup2(output, 1)
-            os.close(output)
-        p.setUp()
+    with duplex_fixture() as p:
         report["q16"] = p.paired(runs)
-    finally:
-        p.doCleanups()
-        period.Period.doClassCleanups()
-    if period.Period.tearDown_exceptions:
-        raise RuntimeError("fixture cleanup failed")
     report["load_after"] = os.getloadavg()
     print(json.dumps(report, allow_nan=False))
 

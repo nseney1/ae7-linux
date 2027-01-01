@@ -59,6 +59,98 @@ def compare(master, stream, *, shift=0, exact=True):
                 trim=(skip, pad), stored=len(stream), bps=len(stream)*8*rate//frames)
 
 
+def container_page(no, flags, position, contents, serial=17):
+    """Construct original single-packet Ogg pages, including the page checksum."""
+    laces = bytes([255]) * (len(contents)//255) + bytes([len(contents) % 255])
+    page = bytearray(struct.pack("<4sBBQIIIB", b"OggS", 0, flags, position,
+                                 serial, no, 0, len(laces)) + laces + contents)
+    state = 0
+    for value in page:
+        for bit in range(7, -1, -1):
+            high = (state >> 31) ^ (value >> bit & 1)
+            state = state*2 & 0xffffffff
+            if high:
+                state ^= 0x04c11db7
+    struct.pack_into("<I", page, 22, state)
+    return bytes(page)
+
+
+def ogg_pages(*, gain=0, layout=0, end=1272, comment=b"", toc=0xfc):
+    head = b"OpusHead" + struct.pack("<BBHIhB", 1, 2, 312, RATE, gain, layout)
+    tags = b"OpusTags" + struct.pack("<II", 0, int(bool(comment)))
+    if comment:
+        tags += struct.pack("<I", len(comment)) + comment
+    # Only the TOC and container are under test. No codec is called.
+    frame = bytes([toc]) + bytes(319)
+    return [container_page(0, 2, 0, head), container_page(1, 0, 0, tags),
+            container_page(2, 0, 960, frame), container_page(3, 4, end, frame)]
+
+
+def streaminfo(bits, frames=960, rate=48000):
+    number = (rate << 44) | (1 << 41) | ((bits-1) << 36) | frames
+    return b"fLaC\x80\0\0\x22" + struct.pack(">HH", 960, 960) + bytes(6) + number.to_bytes(8, "big") + bytes(16)
+
+
+class Containers(unittest.TestCase):
+    def test_gap(self):
+        import codec_frames as lab
+        pages = ogg_pages()
+        with self.assertRaisesRegex(ValueError, "^Ogg page order$"):
+            lab.ogg_info(b"".join(pages[:2] + pages[3:]), 960)
+
+    def test_timing(self):
+        import codec_frames as lab
+        pages = ogg_pages()
+        raw = b"".join(pages)
+        self.assertEqual(lab.ogg_info(raw, 960), dict(pre_skip=312, pad=648, packets=2,
+                                                      payload=640, overhead=len(raw)-640))
+        for options, msg in ((dict(gain=-1), "Opus metadata"), (dict(layout=2), "Opus metadata"),
+                             (dict(end=1271), "Opus timeline"), (dict(toc=0xf8 | 1), "Opus packet"),
+                             (dict(comment=b"R128_TRACK_GAIN=256"), "unreviewed tag")):
+            with self.subTest(options=options):
+                with self.assertRaisesRegex(ValueError, f"^{msg}$"):
+                    lab.ogg_info(b"".join(ogg_pages(**options)), 960)
+        for bad, msg in ((raw[:-1], "Ogg length"), (raw[:-1]+bytes([1]), "Ogg checksum"),
+                         (raw+pages[0], "Ogg end"), (raw[:30], "Ogg length"),
+                         (b"".join(pages[:3]), "Ogg end")):
+            with self.assertRaisesRegex(ValueError, f"^{msg}$"):
+                lab.ogg_info(bad, 960)
+
+    def test_lossless_precision(self):
+        import codec_frames as lab
+        for bits in (16, 24, 32):
+            self.assertEqual(lab.flac_info(streaminfo(bits), RATE, bits, 960),
+                             dict(bits=bits, declared_frames=960, metadata_bytes=42))
+        self.assertIsNone(lab.flac_info(streaminfo(16, 0), RATE, 16, 960)["declared_frames"])
+        for bad, msg in ((streaminfo(24), "FLAC precision"), (streaminfo(32, 959), "FLAC duration"),
+                         (streaminfo(32, rate=44100), "FLAC rate"),
+                         (streaminfo(32)[:-1], "FLAC metadata")):
+            with self.assertRaisesRegex(ValueError, f"^{msg}$"):
+                lab.flac_info(bad, RATE, 32, 960)
+
+    def test_packed(self):
+        import codec_frames as lab
+        for bits in (16, 24, 32):
+            size = bits//8
+            scale = 1 << (bits-1)
+            vector = b"".join(x.to_bytes(size, "little", signed=True)
+                              for x in (-scale, scale-1, 0, 1, 1, -1))
+            exact = lab.compare_pcm(vector, vector, bits)
+            self.assertEqual(exact["peak"], [scale, scale-1])
+            self.assertEqual(exact["changed_frames"], 0)
+            lost = vector[:-size]+bytes(size)
+            with self.assertRaisesRegex(ValueError, "^sample mismatch$"):
+                lab.compare_pcm(vector, lost, bits)
+            result = lab.compare_pcm(vector, lost, bits, lossless=False)
+            self.assertEqual(result["changed_frames"], 1)
+            self.assertEqual(result["error_energy"], [0, 1])
+            with self.assertRaisesRegex(ValueError, "^decoded length$"):
+                lab.compare_pcm(vector, lost[:-size], bits, lossless=False)
+        for order in ("72f81f4e", "f8724e1f"):
+            with self.assertRaisesRegex(ValueError, "^carrier$"):
+                lab.compare_pcm(MASTER, MASTER[:-4]+bytes.fromhex(order), 16, lossless=False)
+
+
 class Codecs(unittest.TestCase):
     def test_first_declared_length(self):
         with self.assertRaisesRegex(ValueError, "^declared output length$"):

@@ -64,18 +64,66 @@ class Conversion(unittest.TestCase):
         cls.root = Path(tmp.name)
         cls.binary = build(cls.root, "resample")
 
-    def convert(self, fi, fo, raw):
-        n = len(raw) // 8
+    def convert(self, fi, fo, raw, fmt=None):
+        n = len(raw) // (4 if fmt == "S16_LE" else 8)
         (self.root / "source").write_bytes(raw)
-        result = subprocess.run([self.binary, str(fi), str(fo), str(n)], cwd=self.root, env={},
+        args = [self.binary, str(fi), str(fo), str(n)]
+        if fmt is not None:
+            args.append(fmt)
+        result = subprocess.run(args, cwd=self.root, env={},
                                 capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
         self.assertEqual((result.returncode, result.stderr), (0, b""))
         actual = json.loads(result.stdout)
         p, q = ratio(fi, fo)
         self.assertEqual((actual["p"], actual["q"], actual["frames"]), (p, q, (n*p+q-1)//q))
         self.assertEqual(actual["delay"], 0 if fi == fo else 160*max(p, q))
+        self.assertEqual(actual["tick_hz"], fi*p)
+        self.assertEqual(actual["max_lookahead"], max((actual["delay"] + m*q)//p - m*q//p
+                                                     for m in range(p)))
+        self.assertEqual(actual["taps"], 2*actual["delay"] + 1)
+        self.assertEqual(actual["format"], fmt or "S32_LE")
         self.assertEqual((self.root / "source").read_bytes(), raw)
         return actual
+
+    def test_precision_and_clock(self):
+        worst = 0.
+        for bits, fmt, packed in ((16, "S16_LE", "<hh"), (24, "S24_IN32_LE", "<ii"),
+                                  (32, "S32_LE", "<ii")):
+            half = 1 << (bits-1)
+            frames = [(-half, half-1), (1, 0), (0, -1)] + [(0, 0)]*503 + [(1, 3)]
+            raw = b"".join(struct.pack(packed, *frame) for frame in frames)
+            for fi in RATES:
+                y = self.convert(fi, fi, raw, fmt)
+                self.assertEqual(b"".join(struct.pack(packed, round(l*half), round(r*half))
+                                          for l, r in zip(y["left"], y["right"], strict=True)), raw)
+            for fi, fo in PAIRS:
+                p, q = ratio(fi, fo)
+                taps = kernel(p, q)
+                y = self.convert(fi, fo, raw, fmt)
+                for slot, data in zip(("left", "right"), zip(*frames, strict=True), strict=True):
+                    # Sum only the nonzero input positions, including
+                    # the last low bit beyond the other impulses' support.
+                    positions = [(i, value) for i, value in enumerate(data) if value]
+                    self.assertEqual(len(y[slot]), y["frames"])
+                    for m, actual in enumerate(y[slot]):
+                        t = m*q + len(taps)//2
+                        expected = math.fsum(x*taps[t-k*p] for k, x in positions
+                                             if 0 <= t-k*p < len(taps))/half
+                        worst = max(worst, abs(actual-expected))
+                        self.assertAlmostEqual(actual, expected, delta=1e-13)
+                    self.assertNotEqual(y[slot][-1], 0)
+        print(f"Q07 all-width sparse reference worst error {worst:.6g} FS")
+
+    def test_bad_precision(self):
+        path = self.root / "source"
+        for fmt, data, message in (("S24_IN32_LE", struct.pack("<ii", -8388609, 0),
+                                    b"invalid signed 24-bit source sample"),
+                                   ("S24_LE", bytes(6), b"invalid PCM format")):
+            path.write_bytes(data)
+            result = subprocess.run([self.binary, "48000", "44100", "1", fmt], cwd=self.root, env={},
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"", message + b"\n"))
+            self.assertEqual(path.read_bytes(), data)
 
     def test_boundary_impulse(self):
         raw = bytes(4096 * 8) + struct.pack("<ii", -SCALE, 0)
@@ -128,7 +176,7 @@ class Conversion(unittest.TestCase):
                     n = fi*hops//10 + delta
                     actual = self.convert(fi, 48000, bytes(8*n))
                     self.assertEqual(actual["complete_hops"], hops - (delta < 0))
-        for fi, fo in ((44100, 48000), (48000, 44100)):
+        for fi, fo in PAIRS:
             n = fi * 10
             actual = self.convert(fi, fo, bytes(8*(n-1)) + struct.pack("<ii", 0, SCALE//2))
             self.assertEqual(actual["frames"], fo * 10)
@@ -137,6 +185,20 @@ class Conversion(unittest.TestCase):
             i = len(taps)//2 + (fo*10-1)*q - (n-1)*p
             self.assertAlmostEqual(actual["right"][-1], taps[i]/2, delta=1e-11)
             self.assertEqual(actual["left"], [0])
+
+    def test_no_result_after_interruption(self):
+        shim = Path(__file__).resolve().parents[1] / "build/analysis_io.so"
+        source = self.root / "source"
+        for fo in (44100, 96000):
+            raw = bytes(96000*8)
+            source.write_bytes(raw)
+            env = dict(LD_PRELOAD=str(shim), ANALYSIS_FAULT="calculation")
+            result = subprocess.run([self.binary, "96000", str(fo), "96000", "S24_IN32_LE"],
+                                    cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=5)
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (1, b"", b"canceled by signal 2\n"))
+            self.assertEqual(source.read_bytes(), raw)
 
     def test_pass_edge_and_stopband_grid(self):
         # Grid evidence for the independently prepared normalized kernel.

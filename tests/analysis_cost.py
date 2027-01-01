@@ -24,7 +24,7 @@ CASES = {"startup": (0, 0, 0, 0), "one": (44100, 16, 1, 1),
          "silence": (96000, 32, 960000, 0), "full": (96000, 32, 960000, 1)}
 
 
-def measure(root, source, binary, args, expected):
+def measure(root, source, binary, args, expected, *, timeout=5):
     """Time only the process. Collect CPU for all child threads and Linux VmHWM."""
     profile = root / "profile"
     profile.write_bytes(b"")
@@ -33,7 +33,7 @@ def measure(root, source, binary, args, expected):
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
     result = subprocess.run([binary, *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
-                            capture_output=True, timeout=5)
+                            capture_output=True, timeout=timeout)
     wall = (time.perf_counter_ns() - start) / 1e6
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     if (root / "source").read_bytes() != source:

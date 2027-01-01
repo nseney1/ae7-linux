@@ -2,6 +2,28 @@
 
 See the new file measurements below and the earlier [CPU comparison and threading trial](#cpu-review-on-2027-01-01-utc).
 
+## Reconstruction cost
+
+The Q03 study in the source tree at `docs/specs/audio-quality/band-model.md` compared startup and validation with a serial reconstruction, then compared the same binary with and without optional screening. On this host on 2027-01-01 UTC the 960000-frame median CPU cost fell from 2799.86 to 1347.53 ms with screening. Maximum peak RSS stayed at 10128 KiB for both. A follow-up with unequal channels raised p95 elapsed from 65.71 to 76.90 ms. The follow-up failed the stated acceptance rule. Keep serial computation as the reference. The trial is outside the CLI and the model alone cannot provide a protective ceiling.
+
+## Repeating the native comparisons
+
+In the checkout, `python3 -B tests/benchmark.py --cpu --observations --runs 30` includes individual process measurements alongside the normal aggregate results. Run only on the device-free fixtures described below. This checks the current executable. To compare versions, supply a preserved executable and its expected hash with `--compare` and `--sha256`.
+
+On 2027-01-01 UTC, 840 paired runs across 28 simulated workloads matched expected behavior against the preserved pre-analysis binary. A further 100 pairs for the ten-second 24-bit preview showed a median paired CPU increase of 1.082 ms. Even comparing the current executable against itself gave a nonzero difference of −0.134 ms in another run. A scalar word comparison and a generic eight-lane trial both failed to reduce preview cost. Keep the existing reader and the unresolved regression in view. The checkout records individual settings, unfavorable results, uncertainty, accepted bytes and exact commands in `docs/specs/audio-quality/native-cost.md`.
+
+## External codec comparison
+
+On 2027-01-01 UTC, two external codec processes operating on 48001 generated stereo S16 frames at 48000 Hz took more CPU than two matched PCM copies through the same tool. The median paired increase over 30 pairs was 4.281 ms for FLAC and 9.741 to 12.789 ms across four Opus rates. Those measurements include child startup and piping. They apply only to the installed comparison tool. See the [precision limits](audio/codecs.md#local-comparison) and the source record in `docs/specs/audio-quality/codec.md`.
+
+## Stereo meter comparison
+
+On 2027-01-01 UTC, 390 paired offline measurements covered conversion, loudness and spectrum experiments. For ten seconds of 96 kHz stereo S32, the meter that first converted to 48 kHz used 727.232 ms median CPU and 17628 KiB maximum peak RSS. Filtering on the original clock used 907.290 ms and 10144 KiB. The median within-pair CPU increase was 169.835 ms. Elapsed p95 went from 918.645 to 1299.977 ms. A shorter 88.2 kHz comparison gave a median change of −1.456 ms. The methods also [differ near the band edge](audio/dynamics.md#loudness). See `docs/specs/audio-quality/meter-comparison.md` in the source tree for the signals, unfavorable results and all 13 controls. No active audio path uses these meters.
+
+## Duplex service
+
+The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.
+
 ## File analysis cost
 
 On 2027-01-01 UTC the serial analyzer `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` ran against validation control `9dc1c262f20e8ab191133d0b02b063502a53c5d9298d187fe3ec3d74a79f37fd`. Both use Blood 0.0.29, Clang 19.1.1, generic x86-64 and the same snapshot reader, size, bytes and cancellation checks. The control reports only the frame count and existing transfer-scale peak. The difference includes executable startup and output formatting. The prior CLI has no analyzer timing.

@@ -55,6 +55,14 @@ For 44.1 to 48 kHz the exact rational ratio is 160/147. A polyphase converter co
 
 [SciPy’s resampling documentation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.resample_poly.html) illustrates an offline centered filter with boundary assumptions. A live causal implementation must account for its delay. Verify the first transient, the last tail, DC level, narrow tones near the passband edge and rejected out-of-band components. If a source clock drifts relative to an independent sink, a fixed ratio alone cannot maintain buffer occupancy indefinitely. A drift controller needs bounded changes and explicit qualification.
 
+## Reading a spectrum
+
+For a selected channel, specify the sample rate, window, transform length, spacing between windows and any discarded tail. Zero padding gives a finer frequency grid. The observation length and window still limit what you can resolve.
+
+The project's synthetic experiment averages **linear power** across complete Hann windows. Integrating a one-sided power density over the bins gives window-weighted power. DC and the Nyquist bin of an even transform each occur only once. For a band edge partway through a bin, the experiment counts the fraction of the bin's interval inside the band. Splitting a bin this way cannot locate a tone within it.
+
+Estimating the amplitude of an isolated tone requires a separate check. In a nine-sample periodic Hann window the highest positive bin can give different apparent amplitudes for a unit sine and cosine. The negative-frequency image overlaps it. The experiment withholds that result. A spectrum of a digital file also cannot measure the response of a headphone. The installed [analyzer](../commands.md#offline-analysis) reports per-channel sample statistics.
+
 ## Filters
 
 A peaking EQ changes a band around a center frequency. Gain controls the amount. Bandwidth or the quality factor Q controls the width under the chosen definition. Shelves adjust a broad high or low region. Verify the implementation’s Q convention and compute coefficients at the active sample rate. The [W3C Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) documents common formulas.

@@ -31,6 +31,8 @@ For integrated loudness use complete 400 ms blocks with 75% overlap. Gate first 
 
 At 44.1 kHz, use rate-appropriate weighting coefficients. For rates above 48 kHz, Attachment 2 to Annex 1 of BS.1770-6 describes two approaches. A measurement branch may use a high-quality conversion to 48 kHz or lower, or combine the specified low-pass response with K-weighting transformed for the higher rate. Keep the original playback samples untouched. Record the method when comparing meters. Check the actual revision behind each tool.
 
+**Why the method matters.** On 2027-01-01 UTC, two offline experiments measured the same generated half-second 96 kHz signal. The final 400 ms readings differed by less than 0.001 LU for a 1 kHz cosine and by about 13 LU at 23 kHz. The resampler was already attenuating the higher tone. The filter on the original clock had a different transition band. These narrowband probes say nothing about audibility or this headphone. The source tree records both methods and their limits in `docs/specs/audio-quality/meter-comparison.md`.
+
 ## True peak
 
 Reconstruction between adjacent samples can exceed the largest stored value. Annex 2 of [BS.1770-6](https://www.itu.int/rec/R-REC-BS.1770-6-202612-I/en) describes an oversampled estimate. A practical power-of-two test matrix reaching at least 192 kHz internally is 8× at 44.1, 4× at 48, 4× at 88.2 and 2× at 96 kHz. These are possible analysis factors. They specify no preferred playback rate.

@@ -2,13 +2,15 @@
 
 **Offline experiments, 2027-01-01 UTC.** These are disposable Blood entry points in the working tree based on `d7a00784384ef3aaf0ce1d065139ca5f225c407c`. The commit alone lacks these additions. The [installed commands](../../commands.md), [compatibility matrix](../../compatibility.md) and [native release checks](../progress.md#qualification) have separate scopes. No experiment here selects a route, plays sound, exports audio or establishes hearing safety, hardware response or release eligibility. The [task register](tasks.md) retains the remaining gates.
 
+The [subsequent meter study](meter-comparison.md) extends these results to three file widths, verifies the ten-second output count for every unequal rate pair and compares both high-rate methods. The earlier measurements below retain their original executable identities.
+
 ## Reproduce the behavioral tests
 
 Use the existing checkout from its root, an ordinary account and a Linux environment without access to host audio. Use original synthetic samples only. The tested environment was Linux Mint 22.3, x86-64, kernel `7.0.0-56-generic`, Blood 0.0.29, Clang 19.1.1, ALSA 1.2.11 and Python 3.12.3. The [builder](../../../tests/quality_build.py) selects generic CPU code, builds offline in temporary directories and checks the test executables for sound imports. The resource measurements additionally preload the [existing measurement fixture](../../../tests/pcm.c).
 
 ```sh
 test "$(id -u)" -ne 0 && test ! -e /dev/snd &&
-BLOOD_JOBS=2 make build/version.blood build/pcm.so &&
+BLOOD_JOBS=2 make build/version.blood build/pcm.so build/analysis_io.so &&
 BLOOD_JOBS=2 python3 -B tests/render.py &&
 BLOOD_JOBS=2 python3 -B tests/resample.py &&
 BLOOD_JOBS=2 python3 -B tests/loudness.py

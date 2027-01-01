@@ -33,6 +33,8 @@ def build(root, name, *, stderr=None):
         body = (ROOT / "tests/lookahead.blood.in").read_text() + body
     if name == "restoration":
         body = (ROOT / "tests/adaptive.blood.in").read_text() + body
+    if name == "overlap":
+        body = prefix("adaptive", "// On full +/-1") + body
     if name == "filter":
         body = (prefix("peaks", "priv fn peak_trial(")
                 + (ROOT / "tests/quantize.blood.in").read_text()

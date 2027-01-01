@@ -66,6 +66,8 @@ The [2027-01-01 local comparison](codec.md) checks [Ogg pages](https://www.rfc-e
 
 ## Voice and restoration
 
+**Double-talk review, 2027-01-01 UTC.** [Iqbal, Stokes and Grant](https://www.microsoft.com/en-us/research/publication/normalized-double-talk-detection-based-on-microphone-and-aec-error-cross-correlation/) consider detection using microphone and cancellation error correlation. The [generated comparison](overlap.md) checks source identity, publication terms and scope. Its simpler lag-based rule cannot distinguish a particular echo change from aligned near content. It uses no speech or listener scores.
+
 Start with verified input identity, capture level and an unmodified reference. AEC needs a synchronized render reference and delay tracking. Freeze adaptation during unsuitable double-talk and re-evaluate after route changes. Compare [classical cancellation](https://www.speex.org/docs/manual/speex-manual/node7.html) with [November 2026 delay-estimation research](https://arxiv.org/abs/2611.33689) only on authorized offline material. Score near-end speech and residual echo separately.
 
 [Time-Varying Biquad Cascade research](https://arxiv.org/abs/2603.02794), [declipping comparisons](https://arxiv.org/abs/2007.07663) and [audio inpainting research](https://arxiv.org/abs/2001.02480) address distinct problems. Define a controlled corruption and hold out the clean original. Evaluate artifacts, consonants, transients and stereo image. An improved metric never authorizes changing raw capture or retaining microphone content.

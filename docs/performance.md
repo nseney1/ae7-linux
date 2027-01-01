@@ -70,6 +70,12 @@ On 2027-01-01 UTC the 4097-frame, 48 kHz six-channel split added 9.550 ms median
 
 On 2027-01-01 UTC two 300-pair runs compared aggregate reports for fixed synthetic signals. In the revised run, the 384257-frame adaptive trial at 48000 Hz added 23.874 ms median paired CPU to dry processing for a known path. Maximum peak RSS was 2484 KiB in both cases. Elapsed p95 rose from 12.872 to 37.159 ms and the longest trial took 58.193 ms. The [signal failures](audio/restoration.md#echo) preclude general speech or restoration claims. See `docs/specs/audio-quality/echo.md` for timing, controls and assumptions.
 
+## Blind echo decisions
+
+On 2027-01-01 UTC a disposable detector failed 24 of 40 held-out generated cases. In one pair the [observations were identical](audio/restoration.md#echo) even though the desired outputs differed. Error during aligned overlap reached 95.79% of the desired component's energy. No clean near-only frame changed. The label-informed control missed the recovery limit in four cases after a second echo appeared.
+
+Across 330 measured pairs against dry and another 330 against the label control, the detector used more median CPU on all 11 workloads against dry. With independent overlap at 196645 frames, dry / blind median CPU was 9.6610 / 36.6815 ms, elapsed p95 was 15.8307 / 57.7157 ms and peak memory reached 5668 KiB for both. In the separate run against labels, the same blind case took 62.9290 ms median CPU. Background load varied. Run `python3 -B tests/overlap_cost.py --held-out` on the device-free checkout. Use `--control dry --runs 30` or `--control labels --runs 30` separately for the timing checks. Keep the detector disabled. The test used no speech or sound hardware.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

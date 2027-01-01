@@ -14,7 +14,7 @@ Start by measuring a short, local stereo file without requiring a sound card. Th
 | Reviewer | [Stereo analysis comparisons](analysis-grid.md), [package comparison](distribution.md), [review record](review.md), [native progress](../progress.md) and [prior findings](../review.md) |
 | Next session | [Copyable prompt](prompt.md) |
 | Offline experiments | [Reconstruction and final integers](peak-budget.md), [full-length ideal reference](ideal.md), [rendering](rendering.md), [meter comparison](meter-comparison.md), [signed file bands](file-spectrum.md), [full convolution](convolution.md), [private dry output](private-delivery.md), [processed comparisons](chain.md), [lookahead cost](lookahead.md), [two-pass targets](targets.md), [reader costs](snapshot.md), [bounded workers](batches.md), [duplex cancellation](evidence.md#one-period-trial) and [dry plan checks](dry-review.md) |
-| Generated listening and capture tests | [Unseen placements and final words](seating.md), [speaker sums and ear signals](bass.md), [changing echo paths](echo.md) |
+| Generated listening and capture tests | [Unseen placements and final words](seating.md), [speaker sums and ear signals](bass.md), [changing echo paths](echo.md), [blind overlap decisions](overlap.md) |
 
 ## What would change for the listener
 

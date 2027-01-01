@@ -63,6 +63,7 @@ test-quality: build/ae7 build/sound.so build/analysis_io.so build/pcm.so
 	python3 -B tests/spatial.py
 	python3 -B tests/codecs.py
 	python3 -B tests/restoration.py
+	python3 -B tests/overlap.py
 	python3 -B tests/batches.py
 	python3 -B tests/period.py
 	python3 -B tests/authority.py

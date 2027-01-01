@@ -28,6 +28,8 @@ The [six-channel trial](bass.md) shows that an exact digital sum still permits o
 
 The [changing echo experiment](echo.md) exposed a blocked report on SIGINT, degradation on clipping, a path outside the fitted delays and contamination from updating during overlap. Known labels and generated clocks are essential to the favorable result. No clean reference or raw microphone input was acquired from the owner.
 
+The [blind overlap trial](overlap.md) hides reference labels until after adaptation. A path change and a wanted signal produced the same two observed channels. The rule trained on both. Reject it even if its error after the path change is small. A reference available only to the scorer cannot inform an online decision.
+
 The [bounded worker trial](batches.md) checks guard positions and owner and process clocks together. Every pooled comparison spent additional CPU and reached a higher maximum peak RSS. Even a lower group median can hide a higher p99. A threshold on concurrent jobs does not establish a limit on total runtime threads.
 
 The [snapshot trial](snapshot.md) compared the same consumer on success and failure. Lower median CPU for a valid preview was consistent with a higher maximum peak RSS on the first invalid word. Keep both negative controls and the failed duplex tail check.

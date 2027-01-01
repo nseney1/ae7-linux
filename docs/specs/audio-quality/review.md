@@ -26,6 +26,8 @@ The [bounded worker trial](batches.md) checks guard positions and owner and proc
 
 The [snapshot trial](snapshot.md) compared the same consumer on success and failure. Lower median CPU for a valid preview was consistent with a higher maximum peak RSS on the first invalid word. Keep both negative controls and the failed duplex tail check.
 
+Copying whole validated blocks delayed work on untouched pages but increased the cost of successful reads. The [follow-up](snapshot.md#copying-validated-blocks) included one frame either side of each boundary, an invalid final word and interruptions. Preserve the failed p95 check on the first invalid word even though memory stayed within the limit.
+
 A peak and a semantic comparison both missed changes in the [dry review cases](dry-review.md). Require the exact binding. The new checks run before simulated transfer and preserve primary and cleanup failures. Time waiting on the filesystem after negotiation remains unbounded. A stale response was initially accepted and the first challenge reached redirected output. The linked experiment now uses one temporary controlling terminal, rejects earlier responses and checks expiry across preparation, transfer and drain. This does not qualify human use.
 
 ## Carry forward the native reviews
@@ -75,6 +77,10 @@ Two independent read-only reviews compared the draft to the actual source. The f
 | The quality matrix had no exact relationship to native qualification. | Freeze the scope and identify [matching cells](measurement.md#distribution). Reject contradictory results and missing methods. Require reviewed supersession. |
 
 An additional maintenance check found that removing a shared citation from one guide or changing a quality task could still leave the index green. Public fixture tests reproduced the issue. The updated `check --complete` command checks each guide collection, task and requirement correspondence, prerequisites, cycles and the index coverage of all Q tasks. The first run against the project revealed that Q17 had no entry. `quality-delivery` now links it to the proposed release evidence. This check validates structure. The scientific interpretation still needs review.
+
+An old result could be counted even when the artifact was stale. The checker also accepted an out-of-order record and a symlink in place of a file. Count only current passes toward coverage, check clean state separately and preserve every failure in order. A consistent record alone cannot prove an appended trial was retained. Check a separately frozen digest and expected coverage as well.
+
+The [comparison tests](distribution.md#tests-and-limitations) first allowed omission of a planned route to shrink the native subtotal. A matching binary could stand in for the probe. Partial metadata checks also accepted extra requirements, a changed minimum version, missing or altered checksums and other mismatched package information. Count all planned and advertised routes, require a distinct probe and regenerate the complete expected control entries alongside the exact payload comparison. The all-pass native input is synthetic. No actual T01–T20 decisions changed.
 
 ### Pass two on 2027-01-01 UTC
 

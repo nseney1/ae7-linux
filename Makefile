@@ -40,13 +40,13 @@ build/pcm.so: tests/pcm.c | build
 build/analysis_io.so: tests/analysis_io.c | build
 	clang-19 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared $< -o $@
 
-.PHONY: test-analysis test-quality
+.PHONY: test-analysis test-quality test-quality-packages
 test-analysis: build/ae7 build/analysis_io.so build/pcm.so
 	python3 -B tests/analysis.py
 	python3 -B tests/analysis_trace.py
 	python3 -B tests/analysis_cost.py --test
 
-test-quality: build/version.blood build/sound.so build/analysis_io.so build/pcm.so
+test-quality: build/ae7 build/sound.so build/analysis_io.so build/pcm.so
 	python3 -B tests/peaks.py
 	python3 -B tests/band.py
 	python3 -B tests/spectrum.py
@@ -65,6 +65,10 @@ test-quality: build/version.blood build/sound.so build/analysis_io.so build/pcm.
 	python3 -B tests/authority.py
 	python3 -B tests/quality_cost.py --test
 	python3 -B tests/quality_evidence_tests.py
+	python3 -B tests/quality_matrix_tests.py
+
+test-quality-packages: build/ae7 build/ae7-desktop
+	python3 -B tests/quality_scope_tests.py
 
 build/ae7-receiver-test: Makefile package.blood build/version.blood $(wildcard src/*.blood) tests/receiver.blood.in tests/build_receiver.py tests/sound.c tests/pcm.c | build
 	python3 tests/build_receiver.py

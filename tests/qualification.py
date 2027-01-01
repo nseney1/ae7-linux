@@ -128,8 +128,13 @@ def validate(row, schema):
 def load(path):
     if not path.is_file() or path.stat().st_size > 4 * 1024**2:
         raise ValueError("missing or oversized evidence file")
+    return parse_records(path.read_bytes())
+
+
+def parse_records(raw):
+    """Apply the native schema to the same bytes a caller checked."""
     try:
-        data = json.loads(path.read_bytes(), object_pairs_hook=unique)
+        data = json.loads(raw, object_pairs_hook=unique)
     except (json.JSONDecodeError, UnicodeError, RecursionError) as exc:
         raise ValueError("invalid JSON") from exc
     if (not isinstance(data, dict) or set(data) != {"schema", "kernels", "records"} or

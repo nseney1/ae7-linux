@@ -33,9 +33,17 @@ The test compares the ordered slot impulses and all four signed stereo frames of
 
 Each row shows control / trial. The Blood rows compare aligned direct output against the split with the same sequence and frame count. They include stimulus generation, checking for interruption, arithmetic, reporting and pipe transfer. Dense output grows from 332901 to 386343 bytes. The zero case prints 74196 bytes either way. At most 10877535 scalar weighted products are needed in the split. No parallel worker or spectral optimization was used. The Python rows compare a single front signal against combined signals in the same script including interpreter startup. The small negative median differences in those rows do not establish lower work.
 
-| Control / trial | Median CPU | Δ CPU | CPU MAD | Elapsed p95 | Maximum elapsed | Case and frames KiB |
+| Case and frames | Median CPU | Δ CPU | CPU MAD | Elapsed p95 | Maximum elapsed | Maximum VmHWM KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-undefined
+| FL 1 | 0.724 / 0.749 | 0.024 | 0.016 / 0.014 | 0.907 / 0.939 | 0.936 / 0.960 | 2592 / 2604 |
+| LFE 1 | 0.714 / 0.721 | 0.002 | 0.013 / 0.013 | 0.878 / 0.879 | 0.879 / 0.884 | 2592 / 2592 |
+| coherent 601 | 0.835 / 2.270 | 1.436 | 0.023 / 0.027 | 1.050 / 2.659 | 1.064 / 2.679 | 2700 / 2728 |
+| opposed 601 | 0.799 / 2.212 | 1.407 | 0.016 / 0.022 | 0.967 / 2.396 | 1.019 / 2.417 | 2684 / 2692 |
+| dense 4097 | 1.728 / 11.276 | 9.550 | 0.058 / 0.124 | 2.416 / 12.021 | 2.444 / 12.827 | 3360 / 3412 |
+| zero 4097 | 1.185 / 10.674 | 9.503 | 0.026 / 0.058 | 1.519 / 11.041 | 1.677 / 11.065 | 2968 / 2968 |
+| ears simultaneous | 49.591 / 49.216 | -0.061 | 0.887 / 0.774 | 52.976 / 53.297 | 54.133 / 54.525 | 18480 / 18480 |
+| ears attenuated | 50.146 / 49.827 | -0.654 | 0.847 / 0.692 | 54.383 / 56.202 | 61.321 / 91.505 | 18452 / 18480 |
+| ears opposed | 49.188 / 48.874 | -0.292 | 0.542 / 0.410 | 50.925 / 51.044 | 52.921 / 54.186 | 18480 / 18480 |
 
 Times are milliseconds over 30 alternating pairs per row after two retained warm-up pairs. CPU includes child user and system time, Δ is the median of paired differences, MAD is the median absolute deviation and elapsed p95 uses nearest rank. Peak is the largest Linux VmHWM. The harness verifies the initial answers against independent calculations then requires byte-identical replies. There were 270 measured pairs, 574712 minor faults, zero major faults and 1050 voluntary and 199 involuntary switches. No stream was logged. These whole-process timings including a maximum 91.505 ms on the attenuated Python trial provide no bound for live service.
 

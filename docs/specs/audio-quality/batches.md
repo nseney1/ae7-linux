@@ -24,9 +24,20 @@ From 06:11:09 to 06:11:14 UTC, 360 measured pairs covered 42660 marker results a
 
 Each row is **serial / trial**, with the trial capacity followed by the set count and background. Time in ms covers startup, building both inputs, scheduling, work, comparisons, reporting and exit. CPU is the sum of all child user and system work. Δ is the median paired CPU difference, MAD is median absolute deviation, and elapsed p95 uses nearest rank. Maximum peak is the largest Linux VmHWM.
 
-| Control / trial | Median CPU | Δ CPU | CPU MAD | Elapsed p95 | Maximum elapsed | Capacity / sets KiB |
+| Capacity / sets and pattern | Median CPU | Δ CPU | CPU MAD | Elapsed p95 | Maximum elapsed | Maximum VmHWM KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-undefined
+| 0 / 1 sparse | 0.989 / 0.977 | 0.003 | 0.035 / 0.045 | 1.284 / 1.290 | 1.295 / 1.295 | 3156 / 3156 |
+| 1 / 32 dense | 15.245 / 15.234 | 0.007 | 0.117 / 0.130 | 15.681 / 15.602 | 16.531 / 16.233 | 3156 / 3156 |
+| 2 / 1 sparse | 0.944 / 1.733 | 0.779 | 0.031 / 0.088 | 1.218 / 1.708 | 1.260 / 1.789 | 3156 / 3424 |
+| 2 / 5 skew | 1.875 / 2.689 | 0.809 | 0.011 / 0.019 | 2.058 / 2.206 | 2.102 / 2.228 | 3156 / 3432 |
+| 2 / 32 sparse | 3.928 / 5.236 | 1.303 | 0.112 / 0.153 | 4.498 / 3.690 | 4.560 / 3.844 | 3156 / 3436 |
+| 2 / 32 skew | 7.651 / 9.049 | 1.384 | 0.073 / 0.087 | 7.949 / 6.235 | 8.706 / 6.282 | 3156 / 3436 |
+| 2 / 32 dense | 15.189 / 16.702 | 1.498 | 0.049 / 0.094 | 16.003 / 9.628 | 29.268 / 9.968 | 3156 / 3436 |
+| 4 / 1 sparse | 0.941 / 1.841 | 0.897 | 0.012 / 0.026 | 1.133 / 1.660 | 1.201 / 1.733 | 3156 / 3444 |
+| 4 / 5 skew | 1.911 / 2.998 | 1.083 | 0.013 / 0.043 | 3.116 / 2.220 | 3.126 / 2.270 | 3156 / 3472 |
+| 4 / 32 sparse | 3.869 / 5.729 | 1.869 | 0.044 / 0.113 | 4.438 / 3.246 | 4.508 / 3.262 | 3156 / 3484 |
+| 4 / 32 skew | 7.798 / 11.581 | 3.692 | 0.057 / 0.370 | 8.165 / 6.691 | 8.286 / 6.875 | 3156 / 3484 |
+| 4 / 32 dense | 15.249 / 17.349 | 2.052 | 0.055 / 0.456 | 30.738 / 14.643 | 36.457 / 22.547 | 3156 / 3484 |
 
 **Reject a default pool.** Both serial fallback controls have intervals crossing zero. All ten actual pool cases have positive CPU intervals and greater maximum peak RSS. Some batches finish sooner. Even the 32-set dense case at limit four has a 22.547 ms trial outlier. No vendor, processor-independent or real-time claim follows.
 

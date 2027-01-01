@@ -52,9 +52,18 @@ E is a sum in squared counts. RMS, peak and mean use counts. The late echo leave
 
 The following table shows dry / trial for the revised run. Each row uses 30 alternating pairs after two warm-up pairs. The labels include policy, case, seed and W. Time in ms includes the child process from startup through reporting. CPU is user plus system, Δ is median paired CPU difference, MAD is median absolute deviation and p95 is nearest rank elapsed time. Maximum peak is the largest Linux VmHWM. Compare only within a row. No per-period timing, rare scheduler bound or portable speed claim follows from a process sample. No automatic selection follows from a faster incorrect control.
 
-| Control / trial | Median CPU | Δ CPU | CPU MAD | Elapsed p95 | Maximum elapsed | Case KiB |
+| Policy, case, seed and W | Median CPU | Δ CPU | CPU MAD | Elapsed p95 | Maximum elapsed | Maximum VmHWM KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-undefined
+| freeze bound 103 / 2048 | 1.188 / 2.210 | 1.032 | 0.034 / 0.030 | 1.416 / 2.433 | 1.464 / 2.609 | 2484 / 2484 |
+| freeze late 103 / 2048 | 1.156 / 2.182 | 1.021 | 0.022 / 0.022 | 1.411 / 2.424 | 1.469 / 2.429 | 2484 / 2484 |
+| freeze noise 103 / 2048 | 1.162 / 2.175 | 1.018 | 0.029 / 0.023 | 1.370 / 2.543 | 1.441 / 3.384 | 2484 / 2484 |
+| freeze clip 103 / 2048 | 1.160 / 2.174 | 1.027 | 0.026 / 0.019 | 1.394 / 2.374 | 1.421 / 2.389 | 2484 / 2484 |
+| freeze gap 103 / 2048 | 1.133 / 2.143 | 1.017 | 0.018 / 0.026 | 1.362 / 2.730 | 1.404 / 3.281 | 2484 / 2484 |
+| stale bound 103 / 2048 | 1.111 / 2.007 | 0.893 | 0.005 / 0.012 | 1.275 / 2.177 | 1.497 / 2.199 | 2484 / 2484 |
+| unfrozen bound 103 / 2048 | 1.120 / 2.313 | 1.191 | 0.012 / 0.018 | 1.251 / 2.530 | 1.287 / 2.553 | 2484 / 2484 |
+| freeze bound 271 / 2048 | 1.137 / 2.192 | 1.049 | 0.017 / 0.025 | 1.413 / 2.436 | 1.473 / 2.642 | 2484 / 2484 |
+| freeze bound 103 / 48000 | 11.667 / 35.492 | 23.874 | 0.050 / 0.096 | 12.872 / 37.159 | 12.946 / 58.193 | 2484 / 2484 |
+| freeze late 271 / 48000 | 11.700 / 35.697 | 24.036 | 0.045 / 0.176 | 12.080 / 38.374 | 12.258 / 38.473 | 2484 / 2484 |
 
 Both runs were on the same Mint 22.3, Linux 7.0.0-56-generic, i9-9900K, 16-CPU, powersave host. Blood 0.0.29 generic with Clang 19.1.1, Python 3.12.3, profiler SHA-256 `fb35e4d4d729c857991fd852b56e0d785a7ef13288ea0ea803a87b21580c592f`. Each run checked 54098520 simulated frames over 300 measured pairs. Warm-ups are retained separately. The profiling fixture observed no stream calls.
 

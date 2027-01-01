@@ -44,6 +44,21 @@ class Documentation(unittest.TestCase):
     def test_real_help_and_version_without_desktop(self):
         self.check()
 
+    def test_empty_or_truncated_measurement_table(self):
+        note = self.guide.parent / "costs.md"
+        header = "| Work | CPU ms | Peak KiB |\n| --- | ---: | ---: |\n"
+        row = "| left \\| right | 1.2 | 4088 |\n"
+        for text in ("", "\n", "undefined\n", "A paragraph.\n", "```\n" + row + "```\n"):
+            with self.subTest(text=text):
+                note.write_text(header + text)
+                self.check("docs/costs.md:2: empty table")
+        note.write_text(header + row + "| tail | 2.1 |\n")
+        self.check("docs/costs.md:4: inconsistent table width")
+        note.write_text("| Work | CPU ms |\n" + header.splitlines()[1] + "\n" + row)
+        self.check("docs/costs.md:1: inconsistent table width")
+        note.write_text(header + row + "\n```\n" + header + "```\n")
+        self.check()
+
     def test_removed_new_and_duplicated_syntax(self):
         original = self.guide.read_text()
         self.guide.write_text(original.replace("[--levels]", "[--old]"))

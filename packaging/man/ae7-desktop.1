@@ -1,0 +1,50 @@
+.TH AE7-DESKTOP 1 "2027-01-01" "ae7-linux" "User Commands"
+.SH NAME
+ae7\-desktop \- compare a PipeWire snapshot with AE-7 ALSA selectors
+.SH SYNOPSIS
+.B ae7\-desktop \-\-compare
+.RI < " SNAPSHOT"
+.br
+.B ae7\-desktop
+.BR \-\-help " | " \-\-version
+.SH DESCRIPTION
+.B ae7\-desktop
+reads one trusted JSON graph on standard input and takes a read-only
+ALSA snapshot of the matching Sound Blaster AE-7.
+It does not launch a desktop client, contact a server, open a PCM
+stream, change a route or save the graph.
+The separate
+.B pw\-dump
+process needs an existing PipeWire session.
+.PP
+The comparison checks the PCI slot, device and current ALSA card.
+Nodes must also match the endpoint number and direction.
+Profiles, port availability, labels and direct active stream link counts
+are diagnostics from two successive snapshots.
+An unavailable or ambiguous mapping can report
+.BR labels=unknown .
+A label difference need not indicate a driver problem.
+Indirect links can be absent from the count.
+No reported value proves that a jack works or that audio is present.
+.SH INPUT
+Supply one complete snapshot within two seconds.
+The limit is 2 MiB and 4096 graph objects.
+Terminal input is rejected.
+A full graph can include client names, filenames and other private data.
+Prefer a direct pipe and never attach the raw graph to a public report.
+.SH FILES
+.I /usr/share/doc/ae7-linux-desktop/README.md
+describes the comparison and its limitations.
+.SH EXIT STATUS
+Zero for a completed comparison, including a label disagreement.
+One for errors such as missing input, a stale identity or ambiguous hardware.
+.SH EXAMPLES
+From a shell supporting pipefail in an existing desktop session, run
+.PP
+.nf
+set \-o pipefail
+pw\-dump \-\-no\-colors | ae7\-desktop \-\-compare
+.fi
+.SH SEE ALSO
+.BR ae7 (1),
+.BR pw\-dump (1)

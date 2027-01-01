@@ -1,0 +1,204 @@
+namespace ae7
+
+// Only the apply path receives this service. Each hw control handle owns
+// its locks until close, including on an early return or partial failure.
+extern service Writer {
+    fn lock(ctl: u64, id: u64) -> i32 = "snd_ctl_elem_lock"
+    fn boolean(value: u64, i: u32, v: i64) = "snd_ctl_elem_value_set_boolean"
+    fn integer(value: u64, i: u32, v: i64) = "snd_ctl_elem_value_set_integer"
+    fn enumerated(value: u64, i: u32, v: u32) = "snd_ctl_elem_value_set_enumerated"
+    fn iec958(value: u64, @ptr data: [u8]) = "snd_ctl_elem_value_set_iec958"
+    fn write(ctl: u64, value: u64) -> i32 = "snd_ctl_elem_write"
+}
+
+fn verify(ctl: u64, expected: Control, action: str, policy: ReadPolicy) needs { Alsa, Mixer } fails { Error } {
+    let id = target_id(expected.key)?
+    defer Mixer.free_id(id)
+    let current = read_control(ctl, id, policy)?
+    if current != expected {
+        fail Error { message: "$action conflict on ${expected.key.name} (expected ${display(expected)}, found ${display(current)})" }
+    }
+}
+
+fn set_value(ctl: u64, target: Control) needs { Alsa, Mixer, Writer } fails { Error } {
+    let id = target_id(target.key)?
+    defer Mixer.free_id(id)
+    let value: u64 = 0
+    check(Mixer.new_value(mut value), "allocate write")?
+    defer Mixer.free_value(value)
+    Mixer.value_id(value, id)
+    if target.kind == 5 && target.key == mixer_key("IEC958 Playback Default") {
+        let data = iec_bytes(target)?
+        Writer.iec958(value, data)
+        check(Writer.write(ctl, value), "write ${target.key.name}")?
+        return
+    }
+    for i in 0..target.values.len() {
+        let v = target.values[i]
+        match target.kind {
+            1 => Writer.boolean(value, i.to_u32(), v),
+            2 => Writer.integer(value, i.to_u32(), v),
+            3 => Writer.enumerated(value, i.to_u32(), v.to_u32()),
+            _ => fail Error { message: "unsupported control type" }
+        }
+    }
+    check(Writer.write(ctl, value), "write ${target.key.name}")?
+}
+
+// Applied keys precede the boundary. Remaining keys, including guards,
+// must still hold their reviewed value. Check dependent paths together.
+fn check_state(ctl: u64, steps: [Change], boundary: u64, domain: Option<Domain>, action: str)
+    needs { Alsa, Mixer } fails { Error } {
+    for i in 0..steps.len() {
+        let step = steps[i]
+        // Check exactly the state that should hold at this boundary,
+        // including a temporary mute followed by its reviewed unmute.
+        if step.prior.is_some() && i >= boundary { continue }
+        if step.following is .Some(next) && next < boundary { continue }
+        if domain is .Some(group) && step.domain != group { continue }
+
+        if i < boundary { verify(ctl, step.after, action, .Owned)? }
+        else { verify(ctl, step.before, action, .Owned)? }
+        verify_level(ctl, step)?
+    }
+}
+
+fn restore_one(card: Card, ctl: u64, steps: [Change], index: u64) -> str
+    needs { std.sys.Fs, Alsa, Mixer, Writer } fails { Error } {
+    let step = steps[index]
+    validate_card(ctl, card)?
+
+    let id = target_id(step.before.key)?
+    defer Mixer.free_id(id)
+    let current = read_control(ctl, id, .Owned)?
+    if current == step.before {
+        return "\nrollback skipped: ${step.before.key.name} already at reviewed value"
+    }
+    if current != step.after { fail Error { message: "rollback skipped: value or metadata changed" } }
+    if !step.restore_blocker.is_empty() {
+        fail Error { message: "will not reactivate: ${step.restore_blocker}" }
+    }
+    // Disabling only our temporary optical switch is safe even after a
+    // separate status change. Never overwrite the other client's status.
+    let silencing = step.domain == .Digital && step.before.key == mixer_key("IEC958 Playback Switch") &&
+                    step.before.kind == 1 && step.before.count == 1 &&
+                    step.before.values[0] == 0 && step.after.values[0] == 1
+    if !silencing { check_state(ctl, steps, index + 1, .Some(step.domain), "rollback skipped")? }
+    validate_card(ctl, card)?
+    set_value(ctl, step.before)?
+    verify(ctl, step.before, "rollback readback", .Owned)?
+    "\nrestored ${step.before.key.name}"
+}
+
+fn rollback(card: Card, ctl: u64, steps: [Change], written: [u64]) -> str
+    needs { std.sys.Fs, Alsa, Mixer, Writer } fails { Error } {
+    let report = ""
+    let blocked = Vec.new<Domain>()
+    for n in 0..written.len() {
+        let i = written[written.len() - 1 - n]
+        let step = steps[i]
+        let name = step.before.key.name
+        if blocked.contains(step.domain) {
+            report.push("\npartial restoration: $name: unresolved dependency on this path")
+            continue
+        }
+        try {
+            report.push(restore_one(card, ctl, steps, i)?)
+        } catch {
+            Error { message } => {
+                blocked.push(step.domain)
+                report.push("\npartial restoration: $name: $message")
+            }
+        }
+    }
+    if !blocked.is_empty() { fail Error { message: report } }
+    report
+}
+
+fn close_detail(ctl: u64) -> str needs { Alsa } {
+    check(Alsa.close(ctl), "close writable control") catch {
+        Error { message } => return "\n$message"
+    }
+    ""
+}
+
+fn lock_order(a: Key, b: Key) -> Ordering {
+    if a.iface != b.iface { return a.iface.cmp(b.iface) }
+    if a.name != b.name { return a.name.cmp(b.name) }
+    if a.index != b.index { return a.index.cmp(b.index) }
+    if a.device != b.device { return a.device.cmp(b.device) }
+    a.subdevice.cmp(b.subdevice)
+}
+
+// Encoded optical output keeps the switch off during the non-audio
+// prepare. The second interval shares the same locks and attempt journal.
+fn apply_interval(card: Card, ctl: u64, steps: [Change], first: u64, end: u64,
+                  mut written: Vec<u64>, cancel: i32)
+    needs { std.sys.Fs, Alsa, Mixer, Writer, Interrupt } fails { Error } {
+    for i in first..end {
+        let step = steps[i]
+        if step.before == step.after { continue }
+        check_state(ctl, steps, i, .None, "pre-write")?
+        validate_card(ctl, card)?
+        check_cancel(cancel)?
+        // The driver may change its cache even when the write reports an error.
+        written.push(i)
+        set_value(ctl, step.after) catch {
+            Error { message } => {
+                let detail = ""
+                verify(ctl, step.after, "failed write readback", .Owned) catch {
+                    Error { message: reason } => detail.push("\n$reason")
+                }
+                fail Error { message: "$message$detail" }
+            }
+        }
+        verify(ctl, step.after, "readback", .Owned)?
+        check_cancel(cancel)?
+    }
+    validate_card(ctl, card)?
+    check_state(ctl, steps, end, .None, "final readback")?
+    check_cancel(cancel)?
+}
+
+fn activate(card: Card, steps: [Change], mut written: Vec<u64>, cancel: i32) -> u64
+    needs { std.sys.Fs, Alsa, Mixer, Writer, Interrupt } fails { Error } {
+    activate_until(card, steps, steps.len(), mut written, cancel)?
+}
+
+fn activate_until(card: Card, steps: [Change], end: u64, mut written: Vec<u64>, cancel: i32) -> u64
+    needs { std.sys.Fs, Alsa, Mixer, Writer, Interrupt } fails { Error } {
+    check_cancel(cancel)?
+    recheck(card)?
+    let ctl = open_card(card, true)?
+    try {
+        let locks = Vec.new<Key>()
+        for step in steps {
+            if !step.prior.is_some() { locks.push(step.before.key.clone()) }
+        }
+        locks.sort_by { a, b => lock_order(a, b) }
+        for key in locks {
+            check_cancel(cancel)?
+            let id = target_id(key)?
+            defer Mixer.free_id(id)
+            check(Writer.lock(ctl, id), "lock ${key.name}")?
+        }
+        check_state(ctl, steps, 0, .None, "preflight")?
+        apply_interval(card, ctl, steps, 0, end, mut written, cancel)?
+    } catch {
+        Error { message } => {
+            let detail = rollback(card, ctl, steps, written) catch {
+                Error { message: reason } => reason.clone()
+            }
+            let closing = close_detail(ctl)
+            fail Error { message: "$message$detail$closing" }
+        }
+    }
+    ctl
+}
+
+fn finish_restore(card: Card, ctl: u64, steps: [Change], written: [u64])
+    needs { std.sys.Fs, Alsa, Mixer, Writer } fails { Error } {
+    let _ = rollback(card, ctl, steps, written)?
+    validate_card(ctl, card)?
+    check_state(ctl, steps, 0, .None, "restoration check")?
+}

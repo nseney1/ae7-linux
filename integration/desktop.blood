@@ -1,0 +1,275 @@
+namespace ae7
+
+// A one-shot pw-dump input is untrusted. Only read routing fields. In
+// particular, client properties, default metadata and file names stay out.
+@derive(std.Json)
+struct PwProps {
+    @std.Json(rename: "device.api") api: str = ""
+    @std.Json(rename: "device.bus-path") bus: str = ""
+    @std.Json(rename: "device.vendor.id") vendor: str = ""
+    @std.Json(rename: "device.product.id") product: str = ""
+    @std.Json(rename: "api.alsa.path") path: str = ""
+    @std.Json(rename: "media.class") media: str = ""
+    @std.Json(rename: "api.alsa.card", raw) index: str = ""
+    @std.Json(rename: "alsa.card", raw) card: str = ""
+    @std.Json(rename: "alsa.device", raw) device: str = ""
+    @std.Json(rename: "device.id", raw) parent: str = ""
+    @std.Json(rename: "card.profile.device", raw) route: str = ""
+    @std.Json(rename: "audio.channels", raw) channels: str = ""
+    @std.Json(rename: "api.alsa.use-acp", raw) acp: str = ""
+    @std.Json(rename: "api.alsa.use-ucm", raw) ucm: str = ""
+}
+
+@derive(std.Json)
+struct PwInfo {
+    props: PwProps = PwProps {}
+    @std.Json(raw) params: str = "{}"
+    state: str = ""
+    @std.Json(rename: "input-node-id") input: Option<u32> = .None
+    @std.Json(rename: "output-node-id") output: Option<u32> = .None
+}
+
+@derive(std.Json)
+struct PwObject {
+    id: u32
+    @std.Json(rename: "type") kind: str
+    info: PwInfo = PwInfo {}
+}
+
+@derive(std.Json)
+struct PwProfile { name: str }
+
+@derive(std.Json)
+struct PwRoute {
+    name: str
+    device: u32
+    direction: str
+    available: str = "unknown"
+}
+
+@derive(std.Json)
+struct PwParams {
+    @std.Json(rename: "Profile") profiles: Vec<PwProfile> = []
+    @std.Json(rename: "Route") routes: Vec<PwRoute> = []
+}
+
+fn pw_input() -> Vec<PwObject> needs { Alsa, std.sys.Stdio, std.sys.Clock } fails { Error } {
+    if std.sys.Stdio.is_tty(0) { fail Error { message: "pipe a one-shot pw-dump snapshot" } }
+    let bytes = std.bytes.Bytes.new()
+    let timer = std.time.Timer.start()
+    let timeout = Error { message: "desktop snapshot timed out" }
+    loop {
+        let elapsed = timer.elapsed_ms()
+        if elapsed >= 2000 { fail timeout }
+        let fd = PollFd { fd: 0, events: 1, revents: 0 }
+        let ready = Alsa.poll(mut fd, 1, 2000 - elapsed.to_i32()) catch {
+            _ => fail Error { message: "desktop snapshot poll failed" }
+        }
+        if ready == 0 { fail timeout }
+        if (fd.revents & 17) == 0 { fail Error { message: "desktop snapshot disconnected" } }
+        let n = std.sys.Stdio.read_in_max(mut bytes, 65536) catch {
+            _ => fail Error { message: "desktop snapshot read failed" }
+        }
+        if n == 0 { break }
+        if bytes.len() > 2097152 { fail Error { message: "desktop snapshot too large" } }
+    }
+    if bytes.len() == 0 { fail Error { message: "desktop snapshot missing" } }
+    let invalid = Error { message: "invalid desktop snapshot" }
+    let text = bytes.to_str() catch { _ => fail invalid }
+    let rows = std.json.decode<Vec<PwObject>>(text) catch { _ => fail invalid }
+    if rows.len() > 4096 { fail Error { message: "too many desktop objects" } }
+    let seen = std.BTreeSet.new<u32>()
+    for row in rows {
+        if !seen.insert(row.id) { fail Error { message: "duplicate desktop object" } }
+    }
+    move rows
+}
+
+// PipeWire can encode a property as a number or a quoted decimal string.
+fn pw_number(raw: str) -> Option<u32> {
+    let text = raw.clone()
+    if raw.len() >= 2 && raw.starts_with("\"") && raw.ends_with("\"") {
+        text = raw[1..raw.len() - 1].clone()
+    }
+    let n = std.num.parse_u64(text) ?? 4294967296
+    if n > 4294967295 || "$n" != text { return .None }
+    .Some(n.to_u32())
+}
+
+fn pw_flag(raw: str) -> str {
+    match raw {
+        "true" | "\"true\"" => "true",
+        "false" | "\"false\"" => "false",
+        _ => "unknown"
+    }
+}
+
+fn pw_label(name: str) -> str fails { Error } {
+    if name.is_empty() || name.len() > 256 { fail Error { message: "invalid desktop label" } }
+    for i in 0..name.len() {
+        if name.byte(i) < 32 || name.byte(i) > 126 { fail Error { message: "invalid desktop label" } }
+    }
+    name.clone()
+}
+
+fn pw_device(rows: [PwObject], card: Card) -> PwObject fails { Error } {
+    let found: Option<PwObject> = .None
+    for row in rows {
+        if row.kind != "PipeWire:Interface:Device" { continue }
+        let p = row.info.props
+        if p.bus != "pci-${card.slot}" { continue }
+        if found.is_some() { fail Error { message: "ambiguous desktop AE-7" } }
+        let index: Option<u32> = .Some(card.index.to_u32())
+        if p.api != "alsa" || p.media != "Audio/Device" || p.vendor != "0x1102" || p.product != "0x0010" ||
+           pw_number(p.index) != index || (!p.card.is_empty() && pw_number(p.card) != index) ||
+           (!p.path.is_empty() && p.path != "hw:${card.index}") {
+            fail Error { message: "desktop device identity mismatch" }
+        }
+        found = .Some(row.clone())
+    }
+    let .Some(device) = move found else { fail Error { message: "AE-7 absent from desktop snapshot" } }
+    device
+}
+
+struct PwNode {
+    capture: bool
+    analog: bool
+    route: Option<u32>
+    report: str
+}
+
+fn pw_nodes(rows: [PwObject], parent: u32, card: Card, paths: [Endpoint]) -> Vec<PwNode> fails { Error } {
+    let players = std.BTreeSet.new<u32>()
+    let recorders = std.BTreeSet.new<u32>()
+    for row in rows {
+        if row.kind != "PipeWire:Interface:Node" { continue }
+        let media = row.info.props.media
+        if media == "Stream/Output/Audio" { let _ = players.insert(row.id) }
+        if media == "Stream/Input/Audio" { let _ = recorders.insert(row.id) }
+    }
+    let nodes = Vec.new<PwNode>()
+    for row in rows {
+        if row.kind != "PipeWire:Interface:Node" { continue }
+        let p = row.info.props
+        if pw_number(p.parent) != .Some(parent) { continue }
+        let capture = p.media == "Audio/Source"
+        if !capture && p.media != "Audio/Sink" { continue }
+        if nodes.len() >= 32 { fail Error { message: "too many desktop nodes" } }
+        if p.api != "alsa" || pw_number(p.card) != .Some(card.index.to_u32()) ||
+            (!p.index.is_empty() && pw_number(p.index) != .Some(card.index.to_u32())) {
+            fail Error { message: "desktop node identity mismatch" }
+        }
+        let .Some(number) = pw_number(p.device) else { fail Error { message: "missing desktop PCM device" } }
+        let found = false
+        let analog = false
+        for path in paths {
+            if path.device.to_u32() == number && path.capture == capture {
+                found = true
+                analog = path.name == "CA0132 Analog"
+            }
+        }
+        if !found { fail Error { message: "desktop node has no matching ALSA endpoint" } }
+        let links: u64 = 0
+        for link in rows {
+            if link.kind != "PipeWire:Interface:Link" || link.info.state != "active" { continue }
+            let .Some(input) = link.info.input else { continue }
+            let .Some(output) = link.info.output else { continue }
+            if (capture && output == row.id && recorders.contains(input)) ||
+                (!capture && input == row.id && players.contains(output)) { links += 1 }
+        }
+        let channels = match pw_number(p.channels) {
+            .Some(n) => "$n", .None => "unknown"
+        }
+        let report = "${p.media} node=${row.id} hw:${card.index},$number channels=$channels active-stream-links=$links\n"
+        nodes.push(PwNode { capture, analog, route: pw_number(p.route), report })
+    }
+    move nodes
+}
+
+fn pw_selector(controls: [Control], name: str, kind: i32) -> str fails { Error } {
+    let result = "unknown"
+    let found = false
+    for c in controls {
+        if c.key != mixer_key(name) { continue }
+        if found { fail Error { message: "ambiguous $name" } }
+        found = true
+        if c.kind == kind && c.count == 1 && c.readable && !c.inactive && !c.user && !outside_range(c) {
+            result = pw_label(display(c))?
+        }
+    }
+    result
+}
+
+fn pw_compare_labels(nodes: [PwNode], port: PwRoute, native: str, auto_detect: str) -> str {
+    let capture = port.direction == "Input"
+    let matching: u64 = 0
+    for node in nodes {
+        if node.capture == capture && node.route == .Some(port.device) {
+            if !node.analog { return "unknown" }
+            matching += 1
+        }
+    }
+    if matching != 1 || port.available == "no" || (!capture && auto_detect != "off") { return "unknown" }
+    let expected = if capture {
+        match port.name {
+            "analog-input-linein" => "Line In",
+            "analog-input-mic" | "analog-input-rear-mic" => "Microphone",
+            _ => return "unknown"
+        }
+    } else {
+        match port.name {
+            "analog-output-headphones" => "Headphone",
+            "analog-output-speaker" | "analog-output-lineout" | "analog-output-lineout;output-speaker" => "Speakers",
+            _ => return "unknown"
+        }
+    }
+    if native == "unknown" { return "unknown" }
+    if native == expected { "agree" } else { "differ" }
+}
+
+fn pw_report(rows: [PwObject], card: Card, device: PwObject) -> str
+    needs { Alsa, Mixer, std.sys.Fs } fails { Error } {
+    let p = device.info.props
+    let active = std.json.decode<PwParams>(device.info.params) catch {
+        _ => fail Error { message: "invalid desktop profile or route" }
+    }
+    if active.profiles.len() > 1 { fail Error { message: "ambiguous desktop profile" } }
+    if active.routes.len() > 32 { fail Error { message: "too many desktop routes" } }
+    let profile = if active.profiles.is_empty() { "unknown" } else { pw_label(active.profiles[0].name)? }
+    let ctl = open_card(card, false)?
+    defer check(Alsa.close(ctl), "close control")?
+    let nodes = pw_nodes(rows, device.id, card, endpoints(ctl, card)?)?
+    let controls = inventory(ctl)?
+    let auto_detect = pw_selector(controls, "HP/Speaker Auto Detect Playback Switch", 1)?
+    let source = pw_selector(controls, "Input Source", 3)?
+    let output = pw_selector(controls, "Output Select", 3)?
+    let out = "AE-7 hw:${card.index} pci-${card.slot} PipeWire device=${device.id} ACP=${pw_flag(p.acp)} UCM=${pw_flag(p.ucm)}\n"
+    out.push("Profile $profile\nALSA input=$source output=$output auto-detect=$auto_detect\n")
+    let seen = std.BTreeSet.new<str>()
+    for port in active.routes {
+        if (port.direction != "Input" && port.direction != "Output") ||
+            (port.available != "yes" && port.available != "no" && port.available != "unknown") {
+            fail Error { message: "invalid desktop route" }
+        }
+        if !seen.insert("${port.direction}-${port.device}") { fail Error { message: "duplicate desktop route" } }
+        let native = if port.direction == "Input" { source } else { output }
+        let comparison = pw_compare_labels(nodes, port, native, auto_detect)
+        out.push("${port.direction} ${pw_label(port.name)?} available=${port.available} ALSA=$native labels=$comparison\n")
+    }
+    if active.routes.is_empty() { out.push("No reported routes\n") }
+    for node in nodes { out.push(node.report) }
+    if nodes.is_empty() { out.push("No matched ALSA nodes\n") }
+    out.push("Sequential snapshots only. Labels and direct links cannot establish physical routing.\n")
+    recheck(card)?
+    move out
+}
+
+pub fn desktop_run(args: [str]) -> str needs { Alsa, Mixer, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let usage = "usage: ae7-desktop --compare < SNAPSHOT\n       pw-dump --no-colors | ae7-desktop --compare\n       ae7-desktop --version\n"
+    if args.len() == 1 && args[0] == "--help" { return usage }
+    if args.len() == 1 && args[0] == "--version" { return release_version() }
+    if args.len() != 1 || args[0] != "--compare" { fail Error { message: usage } }
+    let rows = pw_input()?
+    let card = discover()?
+    pw_report(rows, card, pw_device(rows, card)?)?
+}

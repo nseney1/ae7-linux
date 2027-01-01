@@ -1,0 +1,19 @@
+namespace ae7.desktop
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ae7.Alsa, ae7.Mixer } {
+        try {
+            std.sys.Stdio.write_out_no_sigpipe(ae7.desktop_run(std.os.args())?)?
+            0
+        } catch {
+            ae7.Error { message } => {
+                std.sys.Stdio.eprintln("ae7-desktop: $message")
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("ae7-desktop: output failed")
+                1
+            },
+        }
+    }
+}

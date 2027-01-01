@@ -1,0 +1,188 @@
+namespace ae7
+
+// Version 1 stores only the ten CA0132 tuning controls, in band order.
+// A preset, a processing switch or a hardware gain is never part of the file.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct EqProfile {
+    version: u64
+    model: str
+    bands: Vec<i64>
+}
+
+pub fn snapshot_eq(controls: [Control]) -> EqProfile fails { Error } {
+    let bands = Vec.new<i64>()
+    for i in 0..10 {
+        let name = "EQ Band$i Playback Volume"
+        let c = selected(controls, name, 2)?
+        if c.count != 1 || c.low != 0 || c.high != 48 || c.step != 1 {
+            fail Error { message: "incompatible EQ metadata for $name" }
+        }
+        bands.push(c.values[0])
+    }
+    EqProfile { version: 1, model: "SB1800", bands }
+}
+
+fn eq_requests(controls: [Control], settings: EqProfile) -> Vec<Intent> fails { Error } {
+    if settings.version != 1 || settings.model != "SB1800" {
+        fail Error { message: "unsupported EQ profile version or model" }
+    }
+    if settings.bands.len() != 10 { fail Error { message: "expected 10 EQ bands" } }
+    let _ = snapshot_eq(controls)?
+    let requests = Vec.new<Intent>()
+    for i in 0..10 {
+        requests.push(.Effect { name: "EQ Band$i Playback Volume", value: "${settings.bands[i]}" })
+    }
+    requests
+}
+
+// Version 2 adds only reviewed processing switches. Equipment notes,
+// amplifier gain, source, volume, routing and speaker layout are excluded.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct ListeningProfile {
+    version: u64
+    model: str
+    purpose: str
+    bands: Vec<i64>
+    equalizer: bool
+    out_fx: bool
+    surround: bool
+}
+
+fn validate_purpose(purpose: str) fails { Error } {
+    match purpose {
+        "music" | "gaming" | "film" | "monitoring" => {},
+        _ => fail Error { message: "unsupported listening profile purpose" }
+    }
+}
+
+fn decode_eq(input: ProfileInput) -> EqProfile fails { Error } {
+    std.json.decode<EqProfile>(input.data) catch {
+        std.json.Bad { .. } => fail Error { message: "invalid EQ profile JSON" }
+    }
+}
+
+fn switch_value(controls: [Control], name: str) -> bool fails { Error } {
+    let c = selected(controls, name, 1)?
+    if c.count != 1 { fail Error { message: "invalid listening profile switch $name" } }
+    c.values[0] == 1
+}
+
+fn decode_listening(file: ProfileInput) -> ListeningProfile fails { Error } {
+    let data = std.json.decode<ListeningProfile>(file.data) catch {
+        std.json.Bad { .. } => fail Error { message: "invalid listening profile JSON" }
+    }
+    if data.version != 2 || data.model != "SB1800" {
+        fail Error { message: "unsupported listening profile version or model" }
+    }
+    validate_purpose(data.purpose)?
+    data
+}
+
+fn listening_requests(controls: [Control], data: ListeningProfile, renderer: str) -> Vec<Intent> fails { Error } {
+    require_renderer(renderer, data.out_fx && data.surround)?
+    let eq = EqProfile { version: 1, model: data.model.clone(), bands: data.bands.clone() }
+    let requests = eq_requests(controls, eq)?
+    for pair in [("FX: Equalizer Playback Switch", data.equalizer),
+                 ("FX: Surround Playback Switch", data.surround),
+                 ("Enable OutFX Playback Switch", data.out_fx)] {
+        let _ = switch_value(controls, pair.0)?
+        let value = if pair.1 { "on" } else { "off" }
+        requests.push(.Effect { name: pair.0.clone(), value })
+    }
+    requests
+}
+
+priv fn save_eq(path: str, settings: EqProfile) needs { std.sys.Fs, std.os.Libc, FileOwner } fails { Error } {
+    let text = std.json.encode(settings)
+    text.push("\n")
+    save_private(path, std.bytes.of_str(text), "EQ profile")?
+}
+
+@derive(Eq)
+struct ProfileInput { path: str, data: str, stamp: std.sys.Stat }
+
+fn verify_profile(input: ProfileInput) needs { std.sys.Fs } fails { Error } {
+    let fresh = read_profile(input.path) catch {
+        Error { message } => fail Error { message: "stale profile: $message" }
+    }
+    if fresh != input { fail Error { message: "stale profile: file changed" } }
+}
+
+priv fn read_profile(path: str) -> ProfileInput needs { std.sys.Fs } fails { Error } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        if st.kind != .File { fail Error { message: "expected regular EQ profile file" } }
+        if st.len == 0 || st.len > 4096 { fail Error { message: "invalid EQ profile size" } }
+        let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move file)?
+        let opened = std.sys.Fs.stat_fd(file)?
+        if opened.kind != .File || opened.dev != st.dev || opened.inode != st.inode || opened.len != st.len {
+            fail Error { message: "EQ profile changed while opening" }
+        }
+        let text = std.sys.Fs.read_exact_at(file, 0, st.len)?.to_str()?
+        if std.sys.Fs.stat_fd(file)? != opened { fail Error { message: "EQ profile changed while reading" } }
+        ProfileInput { path: path.clone(), data: text, stamp: opened }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "cannot read EQ profile ${std.json.encode(path)}: $kind" },
+        std.Malformed { .. } => fail Error { message: "invalid EQ profile text" },
+        Error { message } => fail Error { message }
+    }
+}
+
+pub fn profile(args: [str], card: Card, ctl: u64, controls: [Control], binding: ReviewFile) -> str
+    needs { std.sys.Random, std.os.Libc, FileOwner, Interrupt, std.sys.Stdio, std.sys.Fs, Alsa, Mixer, Writer } fails { Error } {
+    let usage = "usage: ae7 profile save-eq NEW_FILE | load-eq FILE [--restore] [--apply]"
+    if args.len() < 2 || args[1].starts_with("--") { fail Error { message: usage } }
+    if args[0] == "save-eq" && args.len() == 2 {
+        recheck(card)?
+        save_eq(args[1], snapshot_eq(controls)?)?
+        return "Saved EQ control values to ${std.json.encode(args[1])}\n"
+    }
+    let migrate = args[0] == "migrate-eq"
+    if migrate || args[0] == "save-listening" {
+        let offset: u64 = if migrate { 2 } else { 1 }
+        if args.len() != offset + 2 || args[offset + 1].starts_with("--") {
+            fail Error { message: usage }
+        }
+        let purpose = args[offset].clone()
+        validate_purpose(purpose)?
+        let eq = if migrate { decode_eq(read_profile(args[1])?)? } else { snapshot_eq(controls)? }
+        let _ = resolve(eq_requests(controls, eq)?, controls)?
+        let settings = ListeningProfile {
+            version: 2, model: "SB1800", purpose, bands: eq.bands.clone(),
+            equalizer: switch_value(controls, "FX: Equalizer Playback Switch")?,
+            surround: switch_value(controls, "FX: Surround Playback Switch")?,
+            out_fx: switch_value(controls, "Enable OutFX Playback Switch")?
+        }
+        let path = args[offset + 1].clone()
+        let text = std.json.encode(settings)
+        text.push("\n")
+        recheck(card)?
+        save_private(path, std.bytes.of_str(text), "listening profile")?
+        return "Saved listening profile to ${std.json.encode(path)}\n"
+    }
+    let apply = args[args.len() - 1] == "--apply"
+    let end = if apply { args.len() - 1 } else { args.len() }
+    let temporary = end > 2 && args[end - 1] == "--restore"
+    if temporary { end = end - 1 }
+    let listening = args[0] == "load-listening"
+    let renderer = "none"
+    if listening && end == 4 && args[2] == "--renderer" {
+        renderer = args[3].clone()
+        end = 2
+    }
+    if (!listening && args[0] != "load-eq") || end != 2 { fail Error { message: usage } }
+    let input = read_profile(args[1])?
+    let kind = "EQ profile v1"
+    let requests = if listening {
+        let data = decode_listening(input)?
+        kind = "Listening profile v2 purpose=${data.purpose} renderer=$renderer"
+        listening_requests(controls, data, renderer)?
+    } else { eq_requests(controls, decode_eq(input)?)? }
+    let steps = resolve(requests, controls)?
+    if listening { processing_guards(controls, mut steps)? }
+    let review = prepare_review(ctl, card, move steps, "$kind ${std.json.encode(input.path)}\n", temporary)?
+    transition(ctl, review, RouteOptions { apply, temporary }, .Some(input), binding)?
+}

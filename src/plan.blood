@@ -1,0 +1,425 @@
+namespace ae7
+
+// Both CLI and future panel resolve the same requests against one snapshot.
+@derive(Copy, Eq)
+pub enum Output { Automatic, Headphones, Stereo, Surround }
+@derive(Copy, Eq)
+pub enum Input { Microphone, Line }
+@derive(Copy, Eq)
+pub enum Bus { Master, Front, Surround, Center, Lfe, Capture }
+@derive(Eq)
+pub enum Intent {
+    Route(Output)
+    Source(Input)
+    Level { bus: Bus, channel: Option<u64>, raw: i64 }
+    Switch { bus: Bus, channel: Option<u64>, enabled: bool }
+    Gain(str)
+    Boost(str)
+    Effect { name: str, value: str }
+}
+
+@derive(Copy, Eq)
+pub enum Domain { Playback, Capture, Digital }
+@derive(Eq)
+pub struct Change {
+    before: Control
+    after: Control
+    mask: Vec<bool>
+    domain: Domain
+    level: Option<BoundLevel> = .None
+    restore_blocker: str = ""
+    // Only an explicit transition sequence may address one key twice.
+    prior: Option<u64> = .None
+    following: Option<u64> = .None
+}
+
+fn mixer_key(name: str) -> Key {
+    Key { name: name.clone(), iface: 2, index: 0, device: 0, subdevice: 0 }
+}
+
+fn selected(controls: [Control], name: str, kind: i32) -> Control fails { Error } {
+    let key = mixer_key(name)
+    let result: Option<Control> = .None
+    for c in controls {
+        if c.key != key { continue }
+        if result.is_some() { fail Error { message: "ambiguous $name" } }
+        if c.kind != kind { fail Error { message: "wrong type for $name" } }
+        let mask = name == "IEC958 Playback Con Mask" && kind == 5
+        if c.values.is_empty() || c.writable == mask || c.locked || c.user || c.volatile_value {
+            fail Error { message: "unavailable control $name" }
+        }
+        if outside_range(c) { fail Error { message: "$name outside advertised range" } }
+        if c.count > 2 || ((kind == 3 || name.starts_with("IEC958 ")) && c.count != 1) ||
+            ((name.starts_with("Front ") || name.starts_with("Surround Playback ") ||
+              name == "Capture Volume" || name == "Capture Switch") && c.count != 2) ||
+            ((name.starts_with("Center ") || name.starts_with("LFE ") ||
+              name.starts_with("EQ Band") || name == "HP/Speaker Auto Detect Playback Switch") && c.count != 1) {
+            fail Error { message: "incompatible count for $name" }
+        }
+        if c.kind == 2 {
+            if c.low < -2147483648 || c.high > 2147483647 || c.step < 0 {
+                fail Error { message: "incompatible range for $name" }
+            }
+            for raw in c.values {
+                if c.step > 1 && (raw - c.low) % c.step != 0 {
+                    fail Error { message: "$name violates step ${c.step}" }
+                }
+            }
+        }
+        result = .Some(c.clone())
+    }
+    let .Some(c) = move result else { fail Error { message: "missing $name" } }
+    c
+}
+
+fn raw_value(c: Control, target: str) -> i64 fails { Error } {
+    if c.kind == 1 {
+        if target == "on" { return 1 }
+        if target == "off" { return 0 }
+    } else if c.kind == 2 {
+        let v = std.num.parse_i64(target) catch {
+            _ => fail Error { message: "invalid integer $target" }
+        }
+        if v < c.low || v > c.high { fail Error { message: "$target outside range ${c.low}..${c.high}" } }
+        if c.step > 1 && (v - c.low) % c.step != 0 {
+            fail Error { message: "$target violates step ${c.step}" }
+        }
+        return v
+    } else {
+        let choice: i64 = -1
+        for i in 0..c.labels.len() {
+            if c.labels[i] == target {
+                if choice >= 0 { fail Error { message: "ambiguous choice $target" } }
+                choice = i.to_i64()
+            }
+        }
+        if choice >= 0 { return choice }
+    }
+    fail Error { message: "unknown choice $target for ${c.key.name}" }
+}
+
+// Restrict generic writes to the observed processing controls. Raw units
+// and enum choices always come from the current ALSA metadata.
+fn effect_kind(name: str) -> i32 fails { Error } {
+    for i in 0..10 {
+        if name == "EQ Band$i Playback Volume" { return 2 }
+    }
+    match name {
+        "Enable OutFX Playback Switch" | "Enable InFX Capture Switch" |
+        "FX: Surround Playback Switch" | "FX: Crystalizer Playback Switch" |
+        "FX: Dialog Plus Playback Switch" | "FX: Smart Volume Playback Switch" |
+        "FX: X-Bass Playback Switch" | "FX: Equalizer Playback Switch" |
+        "FX: Voice Focus Capture Switch" | "FX: Mic SVM Capture Switch" |
+        "FX: Noise Reduction Capture Switch" | "Bass Redirection" |
+        "Full-Range Front Speakers" | "Full-Range Rear Speakers" |
+        "IEC958 Playback Switch" => 1,
+        "FX: Surround Playback Volume" | "FX: Crystalizer Playback Volume" |
+        "FX: Dialog Plus Playback Volume" | "FX: Smart Volume Playback Volume" |
+        "FX: X-Bass Playback Volume" | "FX: X-Bass Crossover Playback Volume" |
+        "Wedge Angle Capture Volume" | "SVM Level Capture Volume" |
+        "Bass Redirection Crossover" => 2,
+        "AE-5: Sound Filter" | "FX: Smart Volume Setting" |
+        "FX: Equalizer Preset Switch" | "VoiceFX Capture Switch" => 3,
+        _ => fail Error { message: "unsupported control $name" }
+    }
+}
+
+fn domain_for(name: str) -> Domain {
+    if name.starts_with("IEC958 ") { return .Digital }
+    if name == "Input Source" || name == "Enable InFX Capture Switch" ||
+        name.ends_with("Capture Switch") || name.ends_with("Capture Volume") { return .Capture }
+    .Playback
+}
+
+// A false mask entry is a guard. Even an explicit request equal to the
+// snapshot is a target, and cannot be overridden by a conflicting request.
+fn include(controls: [Control], name: str, kind: i32, choice: Option<str>, channel: Option<u64>,
+           mut steps: Vec<Change>) fails { Error } {
+    let key = mixer_key(name)
+    let index = steps.len()
+    for i in 0..steps.len() {
+        if steps[i].before.key == key { index = i; break }
+    }
+    if index == steps.len() {
+        let before = selected(controls, name, kind)?
+        let mask = Vec.filled<bool>(before.values.len(), false)
+        steps.push(Change { after: before.clone(), before, mask, domain: domain_for(name) })
+    }
+    if steps[index].before.kind != kind { fail Error { message: "conflicting type for $name" } }
+    let .Some(target) = choice else { return }
+    let raw = raw_value(steps[index].before, target)?
+    let count = steps[index].mask.len()
+    if channel is .Some(one) && one >= count { fail Error { message: "invalid channel for $name" } }
+    for j in 0..count {
+        if channel is .Some(one) && one != j { continue }
+        if steps[index].mask[j] && steps[index].after.values[j] != raw {
+            fail Error { message: "conflicting target for $name channel $j" }
+        }
+        steps[index].mask[j] = true
+        steps[index].after.values[j] = raw
+    }
+}
+
+fn guard_once(controls: [Control], name: str, kind: i32, mut steps: Vec<Change>) fails { Error } {
+    include(controls, name, kind, .None, .None, mut steps)?
+}
+
+fn guard_pair(controls: [Control], channel: str, mut steps: Vec<Change>) fails { Error } {
+    guard_once(controls, "$channel Playback Volume", 2, mut steps)?
+    guard_once(controls, "$channel Playback Switch", 1, mut steps)?
+}
+
+fn label_of(c: Control) -> str fails { Error } {
+    if c.kind != 3 || c.values.len() != 1 { fail Error { message: "expected one choice for ${c.key.name}" } }
+    let label = c.labels[c.values[0].to_u64()].clone()
+    let _ = raw_value(c, label)?
+    label
+}
+
+fn playback_guards(controls: [Control], route: Option<Output>, mut steps: Vec<Change>) fails { Error } {
+    guard_pair(controls, "Master", mut steps)?
+    guard_pair(controls, "Front", mut steps)?
+    let auto = "HP/Speaker Auto Detect Playback Switch"
+    let output = "Output Select"
+    guard_once(controls, auto, 1, mut steps)?
+    guard_once(controls, output, 3, mut steps)?
+    let detected = selected(controls, auto, 1)?.values[0] != 0
+    let current = label_of(selected(controls, output, 3)?)?
+    if current != "Speakers" && current != "Headphone" { fail Error { message: "unknown output route" } }
+    let phones = current == "Headphone"
+    if detected || phones || route == .Some(.Headphones) || route == .Some(.Automatic) {
+        guard_once(controls, "AE-5: Headphone Gain", 3, mut steps)?
+    }
+    let layout = "Surround Channel Config"
+    guard_once(controls, layout, 3, mut steps)?
+    let prior = label_of(selected(controls, layout, 3)?)?
+    if prior != "2.0" && prior != "2.1" && prior != "4.0" && prior != "4.1" && prior != "5.1" {
+        fail Error { message: "unknown speaker layout $prior" }
+    }
+    let surround = route == .Some(.Surround)
+    if surround || prior == "5.1" || prior == "4.0" || prior == "4.1" {
+        guard_pair(controls, "Surround", mut steps)?
+    }
+    if surround || prior == "5.1" { guard_pair(controls, "Center", mut steps)? }
+    if surround || prior.ends_with(".1") {
+        guard_pair(controls, "LFE", mut steps)?
+        speaker_guards(controls, mut steps)?
+    }
+}
+
+fn capture_guards(controls: [Control], mut steps: Vec<Change>) fails { Error } {
+    guard_once(controls, "Input Source", 3, mut steps)?
+    let source = label_of(selected(controls, "Input Source", 3)?)?
+    if source != "Microphone" && source != "Line In" { fail Error { message: "unknown capture source" } }
+    guard_once(controls, "Capture Volume", 2, mut steps)?
+    guard_once(controls, "Capture Switch", 1, mut steps)?
+    guard_once(controls, "Mic Boost Capture Switch", 3, mut steps)?
+}
+
+// A compound request can enable either half of Voice Focus. Process
+// disables first, then any source change, then enables, in either request
+// order. Guard the angle whenever the forward or reverse path relies on it.
+fn focus_guards(controls: [Control], mut steps: Vec<Change>) fails { Error } {
+    let infx = "Enable InFX Capture Switch"
+    let focus = "FX: Voice Focus Capture Switch"
+    let relevant = false
+    for step in steps {
+        let name = step.before.key.name
+        if name == infx || name == focus || name == "Input Source" {
+            for target in step.mask {
+                if target { relevant = true }
+            }
+        }
+        if name == "Capture Switch" {
+            for i in 0..step.mask.len() {
+                if step.mask[i] && step.after.values[i] != 0 { relevant = true }
+            }
+        }
+    }
+    if !relevant { return }
+    guard_once(controls, infx, 1, mut steps)?
+    guard_once(controls, focus, 1, mut steps)?
+    let active = true
+    let requested = true
+    for step in steps {
+        let name = step.before.key.name
+        if name != infx && name != focus { continue }
+        if step.before.count != 1 { fail Error { message: "invalid switch $name" } }
+        active = active && step.before.values[0] == 1
+        requested = requested && step.after.values[0] == 1
+    }
+    if !active && !requested { return }
+    guard_wedge(controls, mut steps) catch {
+        Error { message } => {
+            if requested { fail Error { message: "active InFX with Voice Focus: $message" } }
+            // Allow an explicit permanent disable. Flag every step which
+            // could otherwise restore this unqualified processing state.
+            for step in mut steps {
+                let name = step.before.key.name
+                if (name == infx || name == focus) && step.before != step.after {
+                    step.restore_blocker = message.clone()
+                }
+            }
+        }
+    }
+}
+
+fn guard_wedge(controls: [Control], mut steps: Vec<Change>) fails { Error } {
+    let name = "Wedge Angle Capture Volume"
+    let angle = selected(controls, name, 2)?
+    if angle.count != 1 || angle.low != 20 || angle.high != 180 || angle.step != 1 {
+        fail Error { message: "incompatible $name" }
+    }
+    guard_once(controls, name, 2, mut steps)?
+}
+
+fn eq_guards(controls: [Control], mut steps: Vec<Change>) fails { Error } {
+    guard_once(controls, "FX: Equalizer Preset Switch", 3, mut steps)?
+    guard_once(controls, "FX: Equalizer Playback Switch", 1, mut steps)?
+    guard_once(controls, "Enable OutFX Playback Switch", 1, mut steps)?
+    for i in 0..10 { guard_once(controls, "EQ Band$i Playback Volume", 2, mut steps)? }
+}
+
+fn bus_name(bus: Bus) -> str {
+    match bus {
+        .Master => "Master Playback", .Front => "Front Playback", .Surround => "Surround Playback",
+        .Center => "Center Playback", .Lfe => "LFE Playback", .Capture => "Capture"
+    }
+}
+
+// Declaration order is the forward execution order. The journal reverses
+// it, so a restored bus remains muted through its dependent changes.
+@derive(Copy, Eq, Ord)
+enum Phase {
+    Mute, Disable, Level, Gain, Setting, Layout, Selection, Automatic,
+    Enable, Redirect, Crossover, Unmute, Guard
+}
+
+priv fn bus_switch(name: str) -> bool {
+    match name {
+        "Master Playback Switch" | "Front Playback Switch" | "Surround Playback Switch" |
+        "Center Playback Switch" | "LFE Playback Switch" | "Capture Switch" => true,
+        _ => false
+    }
+}
+
+// A stereo swap can request both mute and unmute on a single element.
+// Keep one merged target and one lock. If dependent settings also change,
+// show and verify the intermediate mute as a separate journal entry.
+priv fn split_switches(mut steps: Vec<Change>) {
+    let count = steps.len()
+    for i in 0..count {
+        if !bus_switch(steps[i].before.key.name) || steps[i].mask.len() != 2 { continue }
+        let left = steps[i].after.values[0] - steps[i].before.values[0]
+        let right = steps[i].after.values[1] - steps[i].before.values[1]
+        if !((left < 0 && right > 0) || (right < 0 && left > 0)) { continue }
+        let dependent = for j in 0..count {
+            if i != j && steps[j].domain == steps[i].domain && steps[j].before != steps[j].after {
+                break true
+            }
+        } else { false }
+        if !dependent { continue }
+        let enable: u64 = if left > 0 { 0 } else { 1 }
+        let resume = steps[i].clone()
+        steps[i].after.values[enable] = 0
+        steps[i].mask[enable] = false
+        resume.before = steps[i].after.clone()
+        resume.mask[1 - enable] = false
+        steps.push(resume)
+    }
+}
+
+priv fn stage(step: Change) -> Phase {
+    if step.before == step.after { return .Guard }
+    let name = step.before.key.name
+    if name == "Output Select" || name == "Input Source" { return .Selection }
+    if name == "HP/Speaker Auto Detect Playback Switch" { return .Automatic }
+    if name == "Enable InFX Capture Switch" || name == "FX: Voice Focus Capture Switch" {
+        return if step.after.values[0] == 0 { .Disable } else { .Enable }
+    }
+    // Selection and redirection can both reload a separate X-Bass cache.
+    // An explicit crossover change has to follow both, before unmute.
+    if name == "Bass Redirection Crossover" { return .Crossover }
+    if name == "Bass Redirection" { return if step.after.values[0] == 0 { .Disable } else { .Redirect } }
+    if name == "Surround Channel Config" { return .Layout }
+    if name == "AE-5: Headphone Gain" || name == "Mic Boost Capture Switch" { return .Gain }
+    if step.before.kind == 1 && (name == "Capture Switch" || name.ends_with(" Playback Switch")) {
+        let bus = bus_switch(name)
+        for i in 0..step.mask.len() {
+            if step.after.values[i] > step.before.values[i] {
+                return if bus { .Unmute } else { .Enable }
+            }
+        }
+        return if bus { .Mute } else { .Disable }
+    }
+    if step.before.kind == 2 { return .Level }
+    .Setting
+}
+
+pub fn resolve(intents: [Intent], controls: [Control]) -> Vec<Change> fails { Error } {
+    let steps = Vec.new<Change>()
+    let route: Option<Output> = .None
+    let bass = false
+    let eq = false
+    let band = false
+    let preset = false
+    for request in intents {
+        match request {
+            .Route(target) => {
+                if route.is_some() && route != .Some(target) { fail Error { message: "conflicting target for output" } }
+                route = .Some(target)
+                if target != .Automatic {
+                    let label = if target == .Headphones { "Headphone" } else { "Speakers" }
+                    include(controls, "Output Select", 3, .Some(label), .None, mut steps)?
+                    if target != .Headphones {
+                        let layout = if target == .Surround { "5.1" } else { "2.0" }
+                        include(controls, "Surround Channel Config", 3, .Some(layout), .None, mut steps)?
+                    }
+                }
+                let auto = if target == .Automatic { "on" } else { "off" }
+                include(controls, "HP/Speaker Auto Detect Playback Switch", 1, .Some(auto), .None, mut steps)?
+            },
+            .Source(source) => {
+                let label = if source == .Line { "Line In" } else { "Microphone" }
+                include(controls, "Input Source", 3, .Some(label), .None, mut steps)?
+            },
+            .Level { bus, channel, raw } =>
+                include(controls, "${bus_name(bus)} Volume", 2, .Some("$raw"), channel, mut steps)?,
+            .Switch { bus, channel, enabled } => {
+                let value = if enabled { "on" } else { "off" }
+                include(controls, "${bus_name(bus)} Switch", 1, .Some(value), channel, mut steps)?
+            },
+            .Gain(label) => include(controls, "AE-5: Headphone Gain", 3, .Some(label.clone()), .None, mut steps)?,
+            .Boost(label) => include(controls, "Mic Boost Capture Switch", 3, .Some(label.clone()), .None, mut steps)?,
+            .Effect { name, value } => {
+                if name == "IEC958 Playback Switch" && value == "on" {
+                    fail Error { message: "enabling output requires an explicit optical receiver" }
+                }
+                include(controls, name, effect_kind(name)?, .Some(value.clone()), .None, mut steps)?
+                if name.starts_with("Bass Redirection") || name.starts_with("Full-Range ") { bass = true }
+                if name.starts_with("EQ Band") { band = true }
+                if name == "FX: Equalizer Preset Switch" { preset = true }
+                if band || preset || name == "FX: Equalizer Playback Switch" { eq = true }
+            },
+        }
+    }
+    if steps.is_empty() { fail Error { message: "empty mixer request" } }
+    if band && preset { fail Error { message: "conflicting target for EQ preset and bands" } }
+    let playback = false
+    let capture = false
+    for step in steps {
+        if step.domain == .Playback { playback = true }
+        if step.domain == .Capture { capture = true }
+    }
+    if eq { eq_guards(controls, mut steps)? }
+    if bass { speaker_guards(controls, mut steps)? }
+    if playback { playback_guards(controls, route, mut steps)? }
+    if capture {
+        capture_guards(controls, mut steps)?
+        focus_guards(controls, mut steps)?
+    }
+    split_switches(mut steps)
+    steps.sort_by { a, b => stage(a).cmp(stage(b)) }
+    check_crossovers(mut steps)?
+    steps
+}

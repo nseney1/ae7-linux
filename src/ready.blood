@@ -1,0 +1,160 @@
+namespace ae7
+
+// The PCM fast path owns one fixed descriptor slice per direction. ALSA
+// requires its original order, fd and events even if poll was interrupted
+// or its raw read/write direction differs from that of the stream.
+struct Flow {
+    handle: u64
+    name: str
+    mask: u16
+    fds: Vec<PollFd> = []
+    frames: u64 = 0
+    // All transfer clock values are monotonic nanoseconds.
+    last_progress: u64 = 0
+    period_ns: u64
+    buffer_ns: u64
+    resume: u64 = 0
+    delay: u64 = 0
+    draining: bool = false
+    done: bool = false
+}
+
+fn watch_stream(handle: u64, name: str, mask: u16, plan: ProbePlan) -> Flow needs { Pcm, Alsa } fails { Error } {
+    let flow = Flow { handle, name: name.clone(), mask, done: handle == 0,
+                      period_ns: plan.period * 1000000000 / plan.rate.to_u64(),
+                      buffer_ns: plan.buffer * 1000000000 / plan.rate.to_u64() }
+    if handle == 0 { return flow }
+    let count = Pcm.descriptor_count(handle)
+    check(count, "get $name descriptor count")?
+    if count < 1 || count > 16 { fail Error { message: "invalid $name descriptor count $count" } }
+    flow.fds = Vec.filled<PollFd>(count.to_u64(), PollFd { fd: -1, events: 0, revents: 0 })
+    let filled = Pcm.descriptors(handle, mut flow.fds, count.to_u32())
+    check(filled, "fill $name poll descriptors")?
+    if filled != count { fail Error { message: "$name descriptor count changed" } }
+    for fd in flow.fds {
+        if fd.fd < 0 || fd.events == 0 { fail Error { message: "invalid $name descriptor" } }
+    }
+    flow
+}
+
+priv fn inactive_at(flow: Flow) -> u64 { flow.last_progress + 250000000 }
+
+fn check_budget(output: Flow, input: Flow, now: u64, limit: u64) fails { Error } {
+    if now >= limit { fail Error { message: "PCM overall timeout" } }
+    if !output.done && now >= inactive_at(output) {
+        if output.draining { fail Error { message: "PCM drain timeout" } }
+        fail Error { message: "PCM playback timeout" }
+    }
+    if !input.done && now >= inactive_at(input) { fail Error { message: "PCM capture timeout" } }
+}
+
+// A real readiness edge normally leads to progress. After repeated empty
+// wakes temporarily suppress data bits only. Errors, removal, cancellation
+// and the peer direction can still wake the poll during this bounded delay.
+fn no_progress(mut flow: Flow, now: u64) {
+    flow.resume = now + flow.delay
+    // Retry once immediately. A whole millisecond would exceed even
+    // a two-period buffer at 96 kHz with 32-frame periods. Limit delays
+    // to a period while still inside the first buffer since progress.
+    // A longer stall can back off to 8 ms to bound spurious wakes.
+    let cap = if now - flow.last_progress < flow.buffer_ns {
+        std.num.min(flow.period_ns, 8000000)
+    } else { 8000000 }
+    flow.delay = if flow.delay == 0 { std.num.min(flow.period_ns / 2, 1000000) }
+                 else { std.num.min(flow.delay * 2, cap) }
+}
+
+fn progress(mut flow: Flow, now: u64) {
+    flow.last_progress = now
+    flow.delay = 0
+    flow.resume = 0
+}
+
+fn arm(flow: Flow, mut fds: Vec<PollFd>, offset: u64, now: u64, until: u64) -> u64 {
+    for n in 0..flow.fds.len() {
+        let fd = flow.fds[n]
+        if flow.done { fd.fd = -1 }
+        if now < flow.resume { fd.events = 0 }
+        fd.revents = 0
+        fds[offset + n] = fd
+    }
+    if flow.done { return until }
+    let next = std.num.min(until, inactive_at(flow))
+    if now < flow.resume { return std.num.min(next, flow.resume) }
+    next
+}
+
+fn ready(mut flow: Flow, fds: [PollFd], offset: u64, now: u64) -> bool needs { Pcm, Alsa } fails { Error } {
+    if flow.done { return false }
+    let raw: i16 = 0
+    for n in 0..flow.fds.len() {
+        let flags = fds[offset + n].revents
+        flow.fds[n].revents = flags
+        raw = raw | flags
+    }
+    if raw == 0 { return false }
+    let mask: u16 = 0
+    let count = flow.fds.len().to_u32()
+    let rc = Pcm.decode_events(flow.handle, mut flow.fds, count, mut mask)
+    if rc < 0 { check(rc, "decode ${flow.name} poll events")? }
+    if (raw & 48) != 0 || (mask & 48) != 0 { // POLLHUP or POLLNVAL
+        fail Error { message: "${flow.name} disconnected during poll" }
+    }
+    if (mask & 8) != 0 || (raw & 8) != 0 { // POLLERR
+        match Pcm.state(flow.handle) {
+            // Linux can signal POLLERR when a nonblocking drain reaches SETUP.
+            1 if flow.draining => { flow.done = true; return false },
+            4 => fail Error { message: "${flow.name} XRUN during poll XRUNs=1" },
+            7 => fail Error { message: "${flow.name} suspended during poll" },
+            8 => fail Error { message: "${flow.name} disconnected during poll" },
+            _ => fail Error { message: "${flow.name} poll error" }
+        }
+    }
+    if (mask & flow.mask) == 0 {
+        no_progress(mut flow, now)
+        return false
+    }
+    true
+}
+
+// A live direction bounds each wait to 250 ms. Retain poll on the
+// steady path. Rounding down there can wake us a fraction early, so
+// handle short deadlines and every retry interval with ppoll. A null
+// signal mask keeps the cancellation descriptor authoritative.
+priv fn wait_fds(mut fds: Vec<PollFd>, remaining: u64) -> i32 needs { Pcm } fails { std.os.Errno } {
+    let count = fds.len()
+    if remaining > 8000000 { return Pcm.wait(mut fds, count, (remaining / 1000000).to_i32())? }
+    let timeout = std.os.Timespec { sec: 0, nsec: remaining.to_i64() }
+    Pcm.wait_precise(mut fds, count, timeout, .None)?
+}
+
+fn await_streams(mut fds: Vec<PollFd>, mut output: Flow, mut input: Flow,
+                 timer: std.time.Timer, limit: u64) -> u16
+    needs { Pcm, Alsa, std.sys.Clock, Interrupt } fails { Error } {
+    let before = timer.elapsed_ns()
+    check_budget(output, input, before, limit)?
+    let offset = 2 + output.fds.len()
+    let first = arm(output, mut fds, 2, before, limit)
+    let end = arm(input, mut fds, offset, before, first)
+    let result = wait_fds(mut fds, end - before) catch {
+        std.os.Errno { code } => {
+            if code == 4 { // EINTR
+                check_budget(output, input, timer.elapsed_ns(), limit)?
+                return 0
+            }
+            fail Error { message: "poll PCM (errno $code)" }
+        }
+    }
+    let now = timer.elapsed_ns()
+    check_budget(output, input, now, limit)?
+    if result == 0 { return 0 }
+    if fds[0].revents != 0 {
+        check_cancel(fds[0].fd)?
+        fail Error { message: "invalid cancellation descriptor event" }
+    }
+    if fds[1].revents != 0 { fail Error { message: "mixer event invalidated transfer" } }
+    let events: u16 = 0
+    if ready(mut output, fds, 2, now)? { events = events | 4 }
+    if ready(mut input, fds, offset, now)? { events = events | 1 }
+    events
+}

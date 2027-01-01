@@ -1,0 +1,18 @@
+namespace ae7
+
+// Only used in the second test executable, linked with both simulated devices.
+extern service TestReceiver {
+    fn channels() -> i32 = "snd_ae7_receiver_channels"
+}
+
+layer SimulatedDecoder: Receiver needs { TestReceiver } {
+    fn state() -> Decoder {
+        match TestReceiver.channels() {
+            2 => .Stereo,
+            6 => .Surround,
+            _ => .Unconfirmed,
+        }
+    }
+}
+
+layer OpticalAdapter = { TestReceiver, SimulatedDecoder }

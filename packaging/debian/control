@@ -1,0 +1,21 @@
+Source: ae7-linux
+Section: sound
+Priority: optional
+Maintainer: ae7-linux local development <noreply@ae7-linux.invalid>
+Homepage: https://github.com/nseney1/ae7-linux
+Rules-Requires-Root: no
+
+Package: ae7-linux
+Architecture: amd64
+Depends: ${shlibs:Depends}
+Description: native ALSA diagnostics and controls for the Sound Blaster AE-7
+ Local development build of the ae7 command-line interface. Uses the
+ existing Linux HDA and CA0132 drivers. Includes no kernel code or firmware.
+
+Package: ae7-linux-desktop
+Architecture: amd64
+Depends: ${shlibs:Depends}
+Description: optional AE-7 desktop routing comparison
+ Read a one-shot PipeWire snapshot on standard input and compare routing
+ labels with native read-only ALSA controls on the verified Sound Blaster
+ AE-7. No daemon, configuration files or routing changes.

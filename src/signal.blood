@@ -1,0 +1,165 @@
+namespace ae7
+
+// Store the two fades and one exact repetition of the steady tone.
+// With integer rates and frequencies the sampled phase repeats after
+// rate / gcd(rate, hz) frames. For a longer period keep the entire plateau.
+@derive(Copy)
+struct TonePattern {
+    hz: u64
+    start: u64
+    rise: u64
+    fall: u64
+    stop: u64
+    cycle: u64
+    size: u64
+}
+
+priv fn tone_pattern(rate: u64, hz: u64) -> TonePattern {
+    // Round absolute times to nearest frame, ties up. At 44.1 kHz the
+    // two 25 ms fades therefore differ by one frame.
+    let start = (100 * rate + 500) / 1000
+    let rise = (125 * rate + 500) / 1000
+    let fall = (375 * rate + 500) / 1000
+    let stop = (400 * rate + 500) / 1000
+    let a = rate
+    let b = hz
+    while b != 0 {
+        let rest = a % b
+        a = b
+        b = rest
+    }
+    let cycle = std.num.min(rate / a, fall - rise)
+    let size = (rise - start) + cycle + (stop - fall)
+    TonePattern { hz, start, rise, fall, stop, cycle, size }
+}
+
+struct Signal {
+    mono16: Vec<i16> = []
+    mono32: Vec<i32> = []
+    block16: Vec<i16> = []
+    block32: Vec<i32> = []
+    slot: u64
+    channels: u64
+    block: u64
+    frames: u64
+    wide: bool
+    tone: Option<SlotTone> = .None
+    main: TonePattern
+    bass: TonePattern
+    samples: u64
+}
+
+priv fn signal_layout(plan: ProbePlan) -> Signal {
+    let rate = plan.rate.to_u64()
+    let slot = rate / 2
+    let channels = plan.channels.to_u64()
+    let wide = plan.label == "S32_LE"
+    let frames = if plan.tone.is_some() { slot } else { channels * slot }
+    let block = std.num.min(plan.buffer, 512)
+    let hz: u64 = if plan.tone is .Some(tone) { tone.hz } else { 500 }
+    let main = tone_pattern(rate, hz)
+    let bass = tone_pattern(rate, 80)
+    let samples = if channels == 6 && !plan.tone.is_some() { main.size + bass.size } else { main.size }
+    Signal { slot, channels, wide, block, frames, tone: plan.tone, main, bass, samples }
+}
+
+fn signal_bytes(plan: ProbePlan) -> u64 {
+    let layout = signal_layout(plan)
+    let width: u64 = if layout.wide { 4 } else { 2 }
+    (layout.samples + layout.block * layout.channels) * width
+}
+
+priv fn template_sample(rate: u64, pattern: TonePattern, position: u64, peak: u64) -> i64 {
+    let hz = pattern.hz
+    // Use the original, absolute phase for the release, even when the
+    // middle of the tone does not contain an integer number of periods.
+    let compact = pattern.start + position
+    let index = if compact < pattern.rise + pattern.cycle { compact }
+                else { pattern.fall + (compact - pattern.rise - pattern.cycle) }
+    let i = index - pattern.start
+    let phase = if rate % hz == 0 {
+        let cycle = rate / hz
+        std.f64.TAU * (i % cycle).to_f64() / cycle.to_f64()
+    } else {
+        std.f64.TAU * ((i * hz) % rate).to_f64() / rate.to_f64()
+    }
+    let length = if index < pattern.fall { pattern.rise - pattern.start } else { pattern.stop - pattern.fall }
+    let gain = if index < pattern.fall { std.num.min(i, length) } else { pattern.stop - 1 - index }
+    (peak.to_f64() * phase.sin() * gain.to_f64() / length.to_f64()).round().to_i64()
+}
+
+fn prepare_signal(plan: ProbePlan, playback: bool, peak: u64, source: Program) -> Signal {
+    let signal = signal_layout(plan)
+    if source.frames > 0 { signal.frames = source.frames }
+    if !playback || source.frames > 0 { return signal }
+    let block = signal.block * signal.channels
+    if signal.wide {
+        signal.block32 = Vec.filled<i32>(block, 0)
+        signal.mono32 = Vec.with_capacity<i32>(signal.samples)
+    } else {
+        signal.block16 = Vec.filled<i16>(block, 0)
+        signal.mono16 = Vec.with_capacity<i16>(signal.samples)
+    }
+    let amplitude = if signal.wide { peak * 65536 } else { peak }
+    for i in 0..signal.samples {
+        let value = if i < signal.main.size {
+            template_sample(plan.rate.to_u64(), signal.main, i, amplitude)
+        } else {
+            template_sample(plan.rate.to_u64(), signal.bass, i - signal.main.size, amplitude)
+        }
+        if signal.wide { signal.mono32.push(value.to_i32()) }
+        else { signal.mono16.push(value.to_i16()) }
+    }
+    signal
+}
+
+// Prepare a whole block once. Retain its tail until all frames are
+// accepted, including across EAGAIN and blocks crossing a slot boundary.
+fn fill_block(mut signal: Signal, first: u64, count: u64) {
+    if signal.wide { for value in mut signal.block32 { value = 0 } }
+    else { for value in mut signal.block16 { value = 0 } }
+    let used: u64 = 0
+    while used < count {
+        let slot = (first + used) / signal.slot
+        let frame = (first + used) % signal.slot
+        let pattern = if slot == 5 { signal.bass } else { signal.main }
+        if frame < pattern.start || frame >= pattern.stop {
+            let end = if frame < pattern.start { pattern.start } else { signal.slot }
+            used = used + std.num.min(count - used, end - frame)
+            continue
+        }
+        // Copy a contiguous source span. Only the steady part wraps.
+        let pos = if frame < pattern.fall {
+            if frame < pattern.rise { frame } else { pattern.rise + (frame - pattern.rise) % pattern.cycle }
+        } else { pattern.rise + pattern.cycle + (frame - pattern.fall) }
+        let available = if frame < pattern.fall {
+            std.num.min(pattern.fall - frame, pattern.rise + pattern.cycle - pos)
+        } else { pattern.stop - frame }
+        let span = std.num.min(count - used, available)
+        let index = (if slot == 5 { signal.main.size } else { 0 }) + (pos - pattern.start)
+        let channel = if signal.tone is .Some(tone) { tone.slot } else { slot }
+        for i in 0..span {
+            let offset = (used + i) * signal.channels + channel
+            if signal.wide { signal.block32[offset] = signal.mono32[index + i] }
+            else { signal.block16[offset] = signal.mono16[index + i] }
+        }
+        used = used + span
+    }
+}
+
+fn write_block(handle: u64, signal: Signal, offset: u64, count: u64,
+               source: Program, written: u64) -> i64 needs { Pcm } {
+    if source.carrier is .Some(carrier) {
+        return Pcm.write_carrier(handle, carrier.data[written * 4..(written + count) * 4], count)
+    }
+    if source.frames > 0 {
+        let start = written * 2
+        let end = (written + count) * 2
+        if signal.wide { return Pcm.write32(handle, source.wide[start..end], count) }
+        return Pcm.write(handle, source.narrow[start..end], count)
+    }
+    let start = offset * signal.channels
+    let end = (offset + count) * signal.channels
+    if signal.wide { return Pcm.write32(handle, signal.block32[start..end], count) }
+    Pcm.write(handle, signal.block16[start..end], count)
+}

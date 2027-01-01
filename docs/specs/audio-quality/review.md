@@ -1,0 +1,65 @@
+# Audio quality review record
+
+**2027-01-01 UTC.** This review concerns proposed work against native source `89581660756d13b62d44e5203f0d14dcf5105534`. It does not qualify new behavior. Use [the task register](tasks.md) for failure cases and [the evidence protocol](measurement.md) for proof. Review acceptance, implementation success, physical qualification and publication remain separate.
+
+## Carry forward the native reviews
+
+The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.
+
+| Native findings | Failure to prevent | Required quality behavior |
+| --- | --- | --- |
+| M1 M2 C2 S2 | A different front end, partial channel edit or stale identity bypasses a guard | Q06 Q16 use the same typed plan, full identity and recovery order. A single owner controls transfer. |
+| M3 C4 F3 F5 | A format label masks a changed alignment, time base or precision | Q01 Q02 Q06 Q07 Q10 keep exact source units, independent counts, immutable bytes, checked buffers and explicit clock conversion. |
+| M4 C3 | A new option changes an existing status row or opens a device | Q01 preserves both checker consumers. Test offline failure paths and both original status traces. |
+| M5 S4 | A file import changes a live setting or damages a destination | Q06 Q10 keep review, EQ, listening profiles and render plans separate. Validate new-file semantics and late failures. |
+| M6 C7 S5 S6 | A feature depends on the desktop or a development archive becomes a release | Q01 Q17 test isolation, ordinary-user behavior, component identity, package evidence and all advertised routes. |
+| C1 S1 | Review and eventual output disagree, especially after a gain or asset change | Q06 Q09 Q16 bind the exact rendered samples, actual route, headroom, return and independent authority. Recheck before transfer. |
+| C5 S3 | A metric is mistaken for calibrated latency or a diagnostic records private content | Q02 Q11 Q12 Q14 Q17 separate short summaries, consented references, calibration, repeated tests and physical claims. |
+| C6 | Cached EQ, filter or crossover settings conceal a driver discrepancy | Q08 Q11 Q12 require signal measurement, restoration and source-level investigation. Preserve stock and candidate results separately. |
+| F1 F2 F6 | A slow worker, event burst or UI disconnect stalls the transfer or cleanup | Q15 Q16 retain cancellation, progress and drain per direction. Coalesce presentation only. Never skip a guard event. |
+| F4 | A batch benchmark is mistaken for end-to-end delay | Q15 Q16 report total CPU, work per period, lookahead, negotiated buffering and calibrated round trip separately. |
+
+## Additional findings
+
+| Indexed review | Decision in this plan |
+| --- | --- |
+| `reviews-completeness` | Preserve stale-source refusal, private capture, mirror state, component qualification and the panel gate. Continue offline work independently. |
+| `reviews-safety-runtime` and `reviews-safety-transport` | Keep authority specific to the input, processing, destination, settings and resulting bytes. Recheck before samples. Retain primary and cleanup failures. Never process an optical burst as PCM. |
+| `reviews-safety-release` and `reviews-measurement-record` | Freeze artifacts, scope, licenses, notices and actual environments. Keep separate versioned measurement records, aggregate-only output and private storage. A disposable rehearsal cannot close a distribution gate. |
+| `reviews-algorithms` and `reviews-cpu` | Preserve the native control and recovery fixes. Use checked integer arithmetic, chunked source verification, bounded exact pruning where applicable and a scalar oracle. Compare the entire workload. |
+| `reviews-threading` | The [worker tests](../../performance.md#when-workers-help) improved elapsed time only for the larger batch and increased CPU. Require an independent case before adding workers. |
+| `reviews-kernel` | Retain both checker processes, the stock anomalies and [candidate status](../../kernel.md). A new offline method supplies no boot, resume or model evidence. |
+| `reviews-aegis` | Preserve [the existing rules](../aegis-audit.md). Keep interface documentation, research, tests and qualification current. A rule match is distinct from a verified behavior. |
+
+## Review passes
+
+### Pass one on 2027-01-01 UTC
+
+Two independent read-only reviews compared the draft to the actual source. The first examined math, portability and performance. The second examined user authority, privacy, physical safety and package qualification. These were specification defects or missing acceptance criteria. No new device trial or live DSP implementation took place.
+
+| Finding | Resolution and verification |
+| --- | --- |
+| The current PCM configuration parser queries ALSA. The material reader expects a prevalidated format. Generic live flags are handled early. | Specify dispatch on the original first argument, shape and option rejection, ordered validation before file access, and a clear snapshot boundary. Trace metadata, failed attempts and output writes with a separate no-device policy. Verify cancellation and pipe failure separately. |
+| A rounded-up measurement count can admit a short loudness window. | Require an integer duration comparison against the original input in addition to aligned availability. Independent arithmetic checked one frame either side and exactly at 400 ms, 500 ms and 3 s for 88.2 and 96 kHz. The short source fails the duration test even when it fills the converted frame count. |
+| Hann mirror overlap can bias a coherent tone. | Reject unresolved amplitude and zero window gain. A direct DFT reproduced 0.5 and 1.5 at the highest positive bin of a nine-point Hann for a unit cosine and sine. Bin 2 returned 1 for both. Keep spectral power independent. |
+| Integer carries, clock units, quantizer margin and protective peak comparisons needed exact scope. | Add three constant S32 vectors. Recalculate one-LSB cases at each rate. Preserve rational delay and explicit clock origin. Limit the extra 1.5 LSB reserve to dithered reduction. Require a qualified peak allowance after quantization. State Linux amd64 packaging scope. |
+| The private output request lacked a distinct confirmation and parent binding. | Specify the [export contract](design.md#private-file-export) using a fresh private terminal review, the actual bytes, parent identity, exclusive creation and path-free errors. Add changed-parent and partial-output cases. |
+| A withdrawn token or incidental text could undermine private research. | Require a local byte binding, explicit retention and withdrawal, a closed public vocabulary, private marker tests and human approval. |
+| Revocation could leave submissions or buffered output unaccounted for. | Check each transfer and drain boundary. Limit in-flight work and report queued and accepted frames separately from downstream uncertainty. |
+| The quality matrix had no exact relationship to native qualification. | Freeze the scope and identify [matching cells](measurement.md#distribution). Reject contradictory results and missing methods. Require reviewed supersession. |
+
+An additional maintenance check found that removing a shared citation from one guide or changing a quality task could still leave the index green. Public fixture tests reproduced the issue. The updated `check --complete` command checks each guide collection, task and requirement correspondence, prerequisites, cycles and the index coverage of all Q tasks. The first run against the project revealed that Q17 had no entry. `quality-delivery` now links it to the proposed release evidence. This check validates structure. The scientific interpretation still needs review.
+
+### Pass two on 2027-01-01 UTC
+
+A separate reviewer checked the revised set against the source, human guides, research records and native reviews. The second pass independently confirmed the integer bounds, rational delay, rate grid and 4439 indexing positions. The corrections below were incorporated before handoff.
+
+| Finding | Resolution and verification |
+| --- | --- |
+| Rounded RMS cannot prove exact energy. | Use a non-shipping synthetic test of the same calculation, with canonical base-2^32 words. An independent arbitrary-precision example changed E by 2147483647 while changing the reported RMS by only about 8.43 × 10^−15 dB. Keep the v1 report private and bounded. |
+| A full-buffer transfer can span several periods in the current driver. | Q16 explicitly names both block preparation and the transfer loop. Test requested and accepted counts when the boundary can accept the full buffer, including cancellation during the write, peer turn and drain. No one-period claim applies to current playback. |
+| Final ceilings, output tails and parser precedence were ambiguous. | Q09 can begin independently but needs Q10 for final integer checks. Only test references may retain additional bounded tails. Require rejection before opening a sink. Distinguish a recovered short read from an incomplete extent, and bad numbers from double-dash options. |
+| Five cited sources were missing from the development topic links. | Restore the hearing guidance, product reference, FIR and neural resampling references. New failing tests removed topic coverage or inserted an unregistered URL. The checker now follows citations in both directions within each collection. All 70 development citations and 68 user-guide citations resolve in a shared registry of 82 sources. |
+| The research tooling changed the tested input digest. | Preserve the original and later digests with their scope in [progress](../progress.md#inputs-and-offline-verification). Use the actual staged inputs when resuming. |
+
+The index contains 88 topics including all 25 original findings, ten later reviews and the 17-task quality plan. The [two-frame smoke test](tasks.md#first-delivery) was executed against the native CLI. It failed at the expected return-code assertion with the usage diagnostic. Keep it as the next session’s starting behavior. No Q implementation, standards conformance, physical trial or distribution qualification is claimed here.

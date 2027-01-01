@@ -1,0 +1,207 @@
+.TH AE7 1 "2027-01-01" "ae7-linux" "User Commands"
+.SH NAME
+ae7 \- inspect and control a Creative Sound Blaster AE-7 through ALSA
+.SH SYNOPSIS
+.B ae7 status
+.RB [ \-\-levels ]
+.RB [ \-\-watch " MS" ]
+.br
+.B ae7 route
+.I REQUEST
+.RB [ \-\-and " REQUEST" ]...
+.RB [ \-\-accept\-levels ]
+.RB [ \-\-restore ]
+.RB [ \-\-apply ]
+.br
+.B ae7 profile
+.I OPERATION
+.RI [ ARGUMENTS ]
+.br
+.B ae7 pcm
+.I OPERATION
+.RI [ ARGUMENTS ]
+.RB [ \-\-apply ]
+.br
+.B ae7
+.BR \-\-help " | " \-\-version
+.SH DESCRIPTION
+.B ae7
+identifies a single SB1800 by PCI subsystem, HDA codec and driver.
+It resolves the current ALSA card at run time.
+Run it as an ordinary user with access to the sound device.
+It needs neither a desktop session nor a sound server.
+The SB1521 module shares the card controls.
+A control value alone cannot identify the connected socket.
+.PP
+Use
+.B \-\-help
+for the full grammar.
+Routing, profile loading and PCM requests show a preview by default.
+A preview can read a named source file.
+It never opens a PCM stream or writes a mixer control.
+Saving a profile or review creates a file.
+.SH COMMANDS
+.TP
+.B status
+Show mixer keys, raw values, ranges, enumeration choices and endpoint
+availability. Add
+.B \-\-levels
+to read available driver dB scales.
+These are neither sound pressure measurements nor a signal meter.
+.BI "\-\-watch " MS
+waits for at most one event after taking the snapshot.
+The interval is 1 to 60000 milliseconds.
+Run the command again for a fresh snapshot.
+.TP
+.B route
+Select an output or input, set levels, or change a supported control.
+Use exact labels from status.
+Volumes are raw integer steps.
+.B channel
+takes a group, a zero-based channel index and a raw volume or on/off value.
+Join requests with
+.BR \-\-and .
+Review the whole change before applying it.
+.B \-\-restore
+requests a temporary change with conditional restoration.
+.TP
+.B profile
+.B save\-eq
+writes ten raw bands to a new v1 file.
+.B save\-listening
+also saves a purpose and three processing switches in a v2 file.
+.B migrate\-eq
+combines saved bands with the current switches.
+.B load\-eq
+and
+.B load\-listening
+preview changes. They cannot load gain or route settings.
+.TP
+.B pcm probe
+Request an exact hardware configuration.
+A confirmed probe opens, configures and closes the stream without
+starting it or transferring samples.
+A reported sample width does not establish converter precision.
+.TP
+.B pcm test
+Play channel identification signals or meter capture, depending on the path.
+The headphones test temporarily changes the route.
+Optical stereo requires a confirmed PCM receiver.
+.TP
+.BR "pcm reference" ", " "pcm compare" ", " "pcm speaker"
+Preview one headphone reference, a processing trial or an isolated speaker.
+Check the physical connection independently.
+The inner SB1521 3.5 mm socket is the headphone output.
+The outer 3.5 mm socket is a microphone input.
+.TP
+.B pcm play
+Play a finite, headerless stereo file on the current analog route.
+Supply the exact rate, signed little-endian format and frame count.
+S16_LE and S32_LE preserve the integer samples.
+S24_IN32_LE uses a sign-extended, right-justified 24-bit value in
+four bytes, aligned to the top of S32_LE for transfer.
+There is no automatic resampling or normalization.
+.TP
+.BR "pcm meter" ", " "pcm record"
+Request up to ten seconds of capture.
+Metering reports per-channel statistics only.
+Recording requires a new destination and terminal confirmation.
+It writes a headerless interleaved stereo file after a complete transfer.
+.TP
+.B pcm measure
+Measure an external analog loopback using the line input.
+The equipment, attenuation and calibration require independent checks.
+This is simultaneous playback and capture when confirmed.
+.TP
+.B pcm optical
+Inspect preframed AC-3 data.
+Encoded transmission is disabled in this build.
+.SH OPTIONS
+.TP
+.BI "\-\-period " N " \-\-buffer " N
+Set both sizes in frames, in order, where supported.
+Periods are 32 to 1024 frames. Buffers are two to eight whole periods.
+Defaults are 128 and 512 frames.
+.TP
+.BI "\-\-rate " RATE " \-\-format " FORMAT
+Request a particular test rate and sample layout together.
+Use the command reference to check which tests accept them.
+.TP
+.BI "\-\-peak " N
+For the headphones test only, choose 32 (default), 256 or 512 out of
+32768. No setting guarantees a particular listening level.
+.TP
+.B \-\-receiver pcm
+Declare the verified PCM receiver for a digital test.
+Place this after rate and format, before period and buffer.
+.TP
+.BI "\-\-material " FILE " " RATE " " FORMAT " " FRAMES
+Use an exact stereo file in a headphone reference or comparison.
+This replaces the generated marker. Review the file peak independently.
+.TP
+.BI "\-\-renderer " RENDERER
+Declare none, card or external for a listening profile.
+A profile activating card surround requires card.
+.TP
+.BI "\-\-bass " GROUP " " RAW
+Preview a 5.1 speaker bass redirection trial for front, rear or both
+with an explicit raw crossover value.
+.TP
+.BI "\-\-hz " HZ
+Choose a test frequency from 20 to 1000 Hz within the speaker's
+verified range. Use this after any bass options.
+.SH CONFIRMATION
+Obtain permission for each live operation.
+Stop other playback, reduce levels and keep headphones off your ears.
+Append
+.B \-\-apply
+last and check the fresh review before answering the prompt.
+A gain or boost change can require
+.B \-\-accept\-levels
+and a distinct confirmation.
+A decline, end of input or stale review cancels the operation.
+.PP
+For eligible requests,
+.BI "\-\-save\-review " NEW_FILE
+creates a private comparison record.
+Repeat the same arguments with
+.BI "\-\-expect " FILE
+before
+.B \-\-apply
+to require an exact match and a fresh challenge.
+This is the only mode that accepts a piped response.
+File playback, recording, digital playback tests and encoded optical
+requests require a terminal.
+.SH FILES
+New private files request mode 0600.
+A stricter umask can reduce access further.
+Existing destinations are never overwritten.
+Inspect incomplete files after any late error.
+.PP
+.I /usr/share/doc/ae7-linux/docs/commands.md
+lists the syntax for each operation.
+.I /usr/share/doc/ae7-linux/docs/testing.md
+describes the equipment, procedure and limits of each operation.
+.I /usr/share/doc/ae7-linux/docs/compatibility.md
+distinguishes simulated results from physical observations.
+.SH EXIT STATUS
+Zero for success, including a completed preview or a watch timeout.
+A preview can explain why an application would be blocked.
+One for errors, including a canceled operation or incomplete recovery.
+.SH EXAMPLES
+The following commands inspect or preview only.
+.PP
+.nf
+ae7 status \-\-levels \-\-watch 100
+ae7 route headphones \-\-restore
+ae7 pcm probe stereo 48000 S16_LE
+ae7 pcm reference sb1521\-3.5 manual
+.fi
+.SH NOTES
+An XRUN, disconnection or conflicting mixer event stops the transfer.
+Interrupt with Ctrl-C and allow cleanup to finish.
+Read status again after an error.
+Unplugging the device or killing the process can prevent recovery.
+.SH SEE ALSO
+.BR ae7\-desktop (1),
+.BR amixer (1)

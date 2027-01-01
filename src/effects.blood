@@ -1,0 +1,134 @@
+namespace ae7
+
+// Select one audible variable. Profiles are explicitly multi-control trials.
+// A renderer is the operator's declaration about the source, never inferred
+// from a desktop session or the saved profile.
+enum Trial {
+    Dry
+    Flat
+    Band { index: u64, raw: i64 }
+    Preset(str)
+    Filter { observed: str, target: str }
+    Surround(i64)
+    Crystalizer(i64)
+    Dialogue(i64)
+    Bass { amount: i64, crossover: i64 }
+    Dynamics { amount: i64, setting: str }
+    Profile(str)
+}
+
+struct Audition {
+    intents: Vec<Intent> = []
+    description: str = ""
+    file: Option<ProfileInput> = .None
+}
+
+fn require_renderer(renderer: str, surround: bool) fails { Error } {
+    if (renderer != "none" && renderer != "external" && renderer != "card") ||
+       (renderer == "card") != surround {
+        fail Error { message: "conflicting spatial renderer: specify card only for active card Surround" }
+    }
+}
+
+fn trial_value(value: str) -> i64 fails { Error } {
+    std.num.parse_i64(value) catch { _ => fail Error { message: "expected raw effect amount" } }
+}
+
+fn parse_trial(args: [str]) -> Trial fails { Error } {
+    if !args.is_empty() {
+        match args[0] {
+            "dry" if args.len() == 1 => return .Dry,
+            "flat" if args.len() == 1 => return .Flat,
+            "band" if args.len() == 3 => {
+                let index = std.num.parse_u64(args[1]) ?? 10
+                if index >= 10 || "$index" != args[1] { fail Error { message: "expected band index 0..9" } }
+                return .Band { index, raw: trial_value(args[2])? }
+            },
+            "preset" if args.len() == 2 => return .Preset(args[1].clone()),
+            "filter" if args.len() == 3 => return .Filter { observed: args[1].clone(), target: args[2].clone() },
+            "surround" if args.len() == 2 => return .Surround(trial_value(args[1])?),
+            "crystalizer" if args.len() == 2 => return .Crystalizer(trial_value(args[1])?),
+            "dialog" if args.len() == 2 => return .Dialogue(trial_value(args[1])?),
+            "bass" if args.len() == 3 => return .Bass { amount: trial_value(args[1])?, crossover: trial_value(args[2])? },
+            "smart" if args.len() == 3 => return .Dynamics { amount: trial_value(args[1])?, setting: args[2].clone() },
+            "profile" if args.len() == 2 => return .Profile(args[1].clone()),
+            _ => {}
+        }
+    }
+    fail Error { message: "usage: compare one effect, dry, flat or a listening profile (see --help)" }
+}
+
+fn require_neutral(controls: [Control]) fails { Error } {
+    let neutral = label_of(selected(controls, "FX: Equalizer Preset Switch", 3)?)? == "Flat"
+    for raw in snapshot_eq(controls)?.bands {
+        if raw != 24 { neutral = false }
+    }
+    if !neutral { fail Error { message: "EQ comparisons need cached Flat and ten neutral bands" } }
+}
+
+fn comparison(args: [str], controls: [Control]) -> Audition needs { std.sys.Fs } fails { Error } {
+    let purpose = args[0].clone()
+    validate_purpose(purpose)?
+    let renderer = args[1].clone()
+    let trial = parse_trial(args[2..args.len()])?
+    let result = Audition { description: "Comparison purpose=$purpose renderer=$renderer trial=${args[2]}\n" }
+    let active = ""
+    let amount: Option<i64> = .None
+    match trial {
+        .Dry => {},
+        .Filter { observed, target } => {
+            if label_of(selected(controls, "AE-5: Sound Filter", 3)?)? != observed {
+                fail Error { message: "filter cache differs from observed baseline" }
+            }
+            result.description.push("Operator-supplied filter baseline ${std.json.encode(observed)}. Verify separately.\n")
+            result.intents.push(.Effect { name: "AE-5: Sound Filter", value: target.clone() })
+        },
+        .Flat => { active = "Equalizer" },
+        .Band { index, raw } => {
+            active = "Equalizer"
+            result.intents.push(.Effect { name: "EQ Band$index Playback Volume", value: "$raw" })
+        },
+        .Preset(label) => {
+            active = "Equalizer"
+            result.intents.push(.Effect { name: "FX: Equalizer Preset Switch", value: label.clone() })
+        },
+        .Surround(raw) => { active = "Surround"; amount = .Some(raw) },
+        .Crystalizer(raw) => { active = "Crystalizer"; amount = .Some(raw) },
+        .Dialogue(raw) => { active = "Dialog Plus"; amount = .Some(raw) },
+        .Bass { amount: raw, crossover } => {
+            active = "X-Bass"
+            amount = .Some(raw)
+            result.intents.push(.Effect { name: "FX: X-Bass Crossover Playback Volume", value: "$crossover" })
+        },
+        .Dynamics { amount: raw, setting } => {
+            active = "Smart Volume"
+            amount = .Some(raw)
+            result.intents.push(.Effect { name: "FX: Smart Volume Setting", value: setting.clone() })
+        },
+        .Profile(path) => {
+            let file = read_profile(path)?
+            let data = decode_listening(file)?
+            if data.purpose != purpose { fail Error { message: "profile purpose differs from comparison" } }
+            result.intents = listening_requests(controls, data, renderer)?
+            result.file = .Some(file)
+            result.description.push("Profile ${std.json.encode(path)} with other effects off.\n")
+        }
+    }
+    if active == "Equalizer" || result.file.is_some() { require_neutral(controls)? }
+    if amount is .Some(raw) {
+        result.intents.push(.Effect { name: "FX: $active Playback Volume", value: "$raw" })
+    }
+    if !result.file.is_some() {
+        require_renderer(renderer, active == "Surround")?
+        let out = if active.is_empty() { "off" } else { "on" }
+        result.intents.push(.Effect { name: "Enable OutFX Playback Switch", value: out })
+    }
+    if !active.is_empty() || result.file.is_some() {
+        for effect in ["Surround", "Equalizer", "Crystalizer", "Dialog Plus", "Smart Volume", "X-Bass"] {
+            if result.file.is_some() && (effect == "Surround" || effect == "Equalizer") { continue }
+            let value = if effect == active { "on" } else { "off" }
+            result.intents.push(.Effect { name: "FX: $effect Playback Switch", value })
+        }
+    }
+    result
+}

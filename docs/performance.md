@@ -40,6 +40,10 @@ On 2027-01-01 UTC, a first reading of ten seconds of generated stereo S16 at 48 
 
 On 2027-01-01 UTC a test-only comparison fitted two symmetric filters to generated response curves. In the revised run, fitting the more flexible model added 8.778 ms median paired CPU to the Python process. A separate Blood comparison of that filter on ten seconds of 96 kHz stereo S16 added 11.981 ms median paired CPU over an exact dry control. Both sides reached 13844 KiB peak RSS. Each included checking all samples and estimating peaks before and after. See `docs/specs/audio-quality/seating.md` for both 300-pair runs and the earlier longer tails. [The failures](audio/listening.md#equalization) leave both filters confined to the test.
 
+## Synthetic speaker paths
+
+On 2027-01-01 UTC the 4097-frame, 48 kHz six-channel split added 9.550 ms median paired CPU to the aligned control for a dense sequence. Elapsed p95 rose from 2.416 to 12.021 ms and maximum peak RSS from 3360 to 3412 KiB. Reporting the longer output contributes to the difference. The all-zero case printed identical byte counts and added 9.503 ms. See `docs/specs/audio-quality/bass.md` for the 270 measured pairs, the [signal limits](audio/listening.md#speakers) and the separate interpreter costs. No live budget was qualified.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

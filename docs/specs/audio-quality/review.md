@@ -18,6 +18,8 @@ The [two-pass trial](targets.md) retains failed alias and target checks. A peak 
 
 The [seating study](seating.md) rejected both candidates despite better average errors when one withheld ear worsened. The filter checks separately expose a loss on the quieter side and a peak still above full scale after a reduction. Every result remains synthetic and unqualified.
 
+The [six-channel trial](bass.md) shows that an exact digital sum still permits overload after redirection. Polarity and delay can agree at one test frequency. The spatial trial separately flags total cancellation on mono fold-down. Physical routing, acoustic return and the two cached crossovers require independent evidence.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.

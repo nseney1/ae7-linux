@@ -47,6 +47,8 @@ Discrete analog 5.1 requires independent channel mapping. `ae7 pcm speaker 5.1 R
 
 The LFE channel carries programme content. Bass management can also route low frequencies from the main channels to a subwoofer. Test LFE separately. Measure below, around and above the crossover on mains alone, sub alone, then the sum. A dip near crossover can reflect level, phase, polarity, room geometry or delay. Check all of them before changing EQ. A raw slider value cannot establish a frequency. The project has observed separate crossover caches and lacks a verified speaker distance control.
 
+In one generated comparison, reversing the sub path and delaying it by 300 frames at 48 kHz produced the same deep dip at 80 Hz. At 160 Hz the delayed sum returned to unity. Another trial showed that five half-scale main signals redirected together with half-scale LFE can overload the combined output. These tests illustrate why a single tone and individual input levels are insufficient. They provide no setting for an actual crossover.
+
 Measure several listening positions. [Welti and Devantier](https://aes.org/publications/elibrary-page/?id=13680) document differences between seats at low frequencies. [Fielder](https://aes.org/publications/elibrary/elibrary-page/?id=9835) describes limits of equalization in the presence of interference. Compare placement and delay before boosting a null. Check that a gain at one seat does not make another seat materially worse.
 
 ## Testing

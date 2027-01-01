@@ -1,0 +1,91 @@
+// Generated six-channel diagnostic patterns only. This response has
+// no relation to a driver scale, a real speaker or a selected route.
+@derive(std.Json)
+struct CrossoverTrial {
+    frames: u64
+    delay: u64 = 265
+    denominator: i64 = 70756
+    slots: Vec<str> = ["FL", "FR", "RL", "RR", "FC", "LFE"]
+    main: Vec<i64> = []
+    redirected: Vec<i64> = []
+    lfe: Vec<i64> = []
+    sub: Vec<i64> = []
+    overload: bool = false
+    qualified: bool = false
+}
+
+priv fn bass_fixture(kind: str, n: u64) -> Vec<i64> fails { Error } {
+    let mode: u64 = match kind {
+        "FL" => 0, "FR" => 1, "RL" => 2, "RR" => 3, "FC" => 4, "LFE" => 5,
+        "coherent" => 6, "opposed" => 7, "dense" => 8, "zero" => 9,
+        _ => fail Error { message: "invalid crossover trial" }
+    }
+    let x = Vec.filled<i64>(6*n, 0)
+    if mode < 6 {
+        x[6*(n-1)+mode] = 16384
+    } else {
+        for i in 0..n {
+            if mode == 7 {
+                x[6*i] = 16384
+                x[6*i+1] = -16384
+                x[6*i+5] = 8192
+            } else if mode == 6 || mode == 8 {
+                for k in 0..6 {
+                    x[6*i+k] = if mode == 6 { 16384 }
+                               else { (((i+1)*(k+7)*3217)%65536).to_i64()-32768 }
+                }
+            }
+        }
+    }
+    x
+}
+
+priv fn crossover_trial(args: [str]) -> str needs { Interrupt } fails { Error } {
+    if args.len() != 5 || (args[1] != "aligned" && args[1] != "split") || args[4] != "48000" {
+        fail Error { message: "invalid crossover trial" }
+    }
+    let n = std.num.parse_u64(args[3]) ?? 0
+    if n < 1 || n > 4097 || "$n" != args[3] { fail Error { message: "invalid crossover trial" } }
+    let x = bass_fixture(args[2], n)?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let split = args[1] == "split"
+    let out = CrossoverTrial { frames: n+530, main: Vec.with_capacity<i64>(5*(n+530)),
+                               lfe: Vec.with_capacity<i64>(n+530), sub: Vec.with_capacity<i64>(n+530),
+                               redirected: Vec.with_capacity<i64>(n+530) }
+    let scale = out.denominator
+    let d = out.delay
+    // No gain or clipping. Six coherent S16 buses can require
+    // 6*32768*70756 units. Maintain exact signed numerators.
+    for i in 0..out.frames {
+        if i%64 == 0 { check_cancel(token.fd)? }
+        let present = i >= d && i < n+d
+        let direct: i64 = if present { x[6*(i-d)+5]*scale } else { 0 }
+        let bass: i64 = 0
+        let low = [0i64, 0, 0, 0, 0]
+        if split {
+            let start: u64 = if i >= n { i+1-n } else { 0 }
+            let end = std.num.min(i+1, 2*d+1)
+            for j in start..end {
+                let weight = (if j <= d { j+1 } else { 2*d+1-j }).to_i64()
+                for k in 0..5 {
+                    low[k] = low[k]+weight*x[6*(i-j)+k]
+                }
+            }
+        }
+        for k in 0..5 {
+            let full: i64 = if present { x[6*(i-d)+k]*scale } else { 0 }
+            let high = full-low[k]
+            out.main.push(high)
+            bass = bass+low[k]
+            if high < -32768*scale || high > 32767*scale { out.overload = true }
+        }
+        let combined = bass+direct
+        out.redirected.push(bass)
+        out.lfe.push(direct)
+        out.sub.push(combined)
+        if combined < -32768*scale || combined > 32767*scale { out.overload = true }
+    }
+    check_cancel(token.fd)?
+    std.json.encode(out)
+}

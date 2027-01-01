@@ -30,6 +30,8 @@ The [snapshot trial](snapshot.md) compared the same consumer on success and fail
 
 Copying whole validated blocks delayed work on untouched pages but increased the cost of successful reads. The [follow-up](snapshot.md#copying-validated-blocks) included one frame either side of each boundary, an invalid final word and interruptions. Preserve the failed p95 check on the first invalid word even though memory stayed within the limit.
 
+A sign error may precede a raw marker in the same block. The [range trial](snapshot.md#signed-24-bit-range-and-carrier-order) still scanned that entire original block on a sign error. It matched the reference for both error orders. Its median CPU saving on preview could not establish the required reduction. Retain the first invalid word, the calculation interruption with a major fault and the unchanged control.
+
 A peak and a semantic comparison both missed changes in the [dry review cases](dry-review.md). Require the exact binding. The new checks run before simulated transfer and preserve primary and cleanup failures. Time waiting on the filesystem after negotiation remains unbounded. A stale response was initially accepted and the first challenge reached redirected output. The linked experiment now uses one temporary controlling terminal, rejects earlier responses and checks expiry across preparation, transfer and drain. This does not qualify human use.
 
 ## Carry forward the native reviews

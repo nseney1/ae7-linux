@@ -53,6 +53,12 @@ class CpuAudit(unittest.TestCase):
     def test_bulk_refusals(self):
         self.failed_reads("bulk")
 
+    def test_signed_range_comparison(self):
+        self.compare_reader("defer24")
+
+    def test_signed_range_refusals(self):
+        self.failed_reads("defer24")
+
     def failed_reads(self, mode):
         if os.path.lexists("/dev/snd") or not os.geteuid():
             self.skipTest("requires an ordinary account without /dev/snd")
@@ -63,6 +69,8 @@ class CpuAudit(unittest.TestCase):
         self.assertNotIn(b"/tmp/", result.stdout)
         data = json.loads(result.stdout)
         self.assertEqual(data["variant"], mode)
+        if mode == "defer24":
+            self.assertEqual(data["signed_guards"], dict(same=32, later=16, near=64, valid=4))
         self.assertEqual(data["sha256"]["control"], hashlib.sha256(CLI.read_bytes()).hexdigest())
         self.assertNotEqual(data["sha256"]["trial"], data["sha256"]["control"])
         reasons = {"size": "PCM source size must be 7680000 bytes",
@@ -127,7 +135,9 @@ class CpuAudit(unittest.TestCase):
         self.assertEqual(control, hashlib.sha256(CLI.read_bytes()).hexdigest())
         self.assertNotEqual(control, trial)
         self.assertEqual(report["variant"], mode)
-        if mode == "bulk":
+        if mode == "defer24":
+            self.assertEqual(report["signed_guards"], dict(same=32, later=16, near=64, valid=4))
+        if mode in ("bulk", "defer24"):
             self.assertEqual(report["wide_frames"],
                              [1, 2, 3, 31, 32, 33, 4095, 4096, 4097, 8191, 8192, 8193, 16387])
             self.assertEqual(report["wide_checks"], 26)

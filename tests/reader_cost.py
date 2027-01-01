@@ -49,6 +49,18 @@ def candidate(root, variant):
                 for n in ((bytes.len() / 32) * 8)..(bytes.len() / 4) {
                     """ + new
     changes = [(old, new)]
+    if variant == "defer24":
+        # Both raw preambles have a high byte outside {0x00, 0xff}.
+        # A failed sign check still needs the original scan of this whole
+        # chunk, even if the first bad word was not itself a preamble.
+        start = "            if !checking {\n                for n in 0..(bytes.len() / 4) {"
+        block = (start + "\n                    " + old +
+                 '\n                        fail Error { message: "IEC 61937 data is not PCM material" }'
+                 '\n                    }\n                }\n            }')
+        error = '                            fail Error { message: "invalid signed 24-bit source sample" }'
+        recheck = "\n".join(" "*16 + line for line in block.splitlines())
+        changes = [(block, block.replace("if !checking {", "if !checking && !align24 {")),
+                   (error, recheck + "\n" + error)]
     if variant == "indexed":
         changes = [("program.wide = Vec.with_capacity<i32>(frames * 2)",
                     "program.wide = Vec.filled<i32>(frames * 2, 0)"),
@@ -145,7 +157,40 @@ def wide_tails(binaries):
     return dict(wide_frames=sizes, wide_checks=checked)
 
 
-def exercise(root, binaries):
+def signed_guards(check):
+    fmt = "S24_IN32_LE"
+    sign = b"invalid signed 24-bit source sample"
+    carrier = b"IEC 61937 data is not PCM material"
+    counts = dict(same=0, later=0, near=0, valid=0)
+    for mark in (bytes.fromhex("72f81f4e"), bytes.fromhex("f8724e1f")):
+        for invalid in (8388608, -8388609):
+            word = struct.pack("<i", invalid)
+            for prior in (0, 8192):
+                for pos, bad in ((0, 8191), (1, 8190), (8190, 1), (8191, 0)):
+                    data = bytearray(4*(prior+8192))
+                    for offset, value in ((pos, mark), (bad, word)):
+                        i = 4*(prior+offset)
+                        data[i:i+4] = value
+                    check(data, fmt, carrier)
+                    counts["same"] += 1
+                for bad in (0, 8191):
+                    data = bytearray(4*(prior+8192))
+                    i = 4*(prior+bad)
+                    data[i:i+4] = word
+                    check(data+mark+bytes(4), fmt, sign)
+                    counts["later"] += 1
+        for bit in range(32):
+            word = (int.from_bytes(mark, "little") ^ (1 << bit)).to_bytes(4, "little")
+            check(word*2, fmt, sign)
+            counts["near"] += 1
+        for high in (0, 255):
+            low = mark[:2] + bytes([mark[2] | (high & 128)])
+            check((low + bytes([high]))*2, fmt)
+            counts["valid"] += 1
+    return counts
+
+
+def exercise(root, binaries, *, signed=False):
     def check(data, fmt, error=None):
         frames = len(data)//(4 if fmt == "S16_LE" else 8)
         path = root / "source"
@@ -203,8 +248,11 @@ def exercise(root, binaries):
         invalid = struct.pack("<i", 8388608)
         check(invalid+marker, "S24_IN32_LE", carrier)
         check(invalid+bytes(4096*8-4)+marker+bytes(4), "S24_IN32_LE", b"invalid signed 24-bit source sample")
-    return dict(exact_markers=exact, near_markers=near, lanes=lanes, tails=sorted(tails),
-                preview_peaks=preview_peaks(binaries))
+    results = dict(exact_markers=exact, near_markers=near, lanes=lanes, tails=sorted(tails),
+                   preview_peaks=preview_peaks(binaries))
+    if signed:
+        results["signed_guards"] = signed_guards(check)
+    return results
 
 
 def analysis_pair(root, programs, case, runs):
@@ -282,6 +330,7 @@ def main():
                               ("indexed", "compare prefilled wide sample storage"),
                               ("chunk", "compare a chunk-local peak accumulator"),
                               ("bulk", "compare appending a validated block of wide samples"),
+                              ("defer24", "use the signed 24-bit range before a conditional carrier scan"),
                               ("stages", "time validation and snapshot construction")):
         variant.add_argument("--"+mode, action="store_const", const=mode, dest="mode", help=description)
     parser.add_argument("--refusals", action="store_true", help="time early and late input failures only")
@@ -300,8 +349,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         programs = dict(control=BUILD / "ae7", trial=candidate(root, options.mode))
-        info = exercise(root, programs)
-        if options.mode == "bulk":
+        info = exercise(root, programs, signed=options.mode == "defer24")
+        if options.mode in ("bulk", "defer24"):
             info.update(wide_tails(programs))
         info["variant"] = options.mode
         info.update(sha256={k: sha(v) for k, v in programs.items()},

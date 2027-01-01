@@ -15,6 +15,7 @@ The first five commits through `a0bd9a4f811d13388c345455ebdb90f2bdc6bbd2` reache
 ### Follow-up verification
 
 * [Block-copy costs](snapshot.md#copying-validated-blocks) on a working tree based on `7567e20` covered 540 successful and 240 refused pairs. The 24-bit preview added 6.2265 ms median paired CPU and maximum 24-bit analysis added 5.9300 ms. Ten successful and five refused workloads missed at least one condition. The unchanged CLI remains the reference.
+* [Signed range and raw marker order](snapshot.md#signed-24-bit-range-and-carrier-order) based on `c2af919` preserved the original refusal precedence in 48 mixed-error cases. Both target CPU intervals missed their limits. Of 26 workloads, 13 missed a cost check in 780 pairs. Retain the original reader.
 
 * The first staged [reconstruction](band-model.md) check failed `Package.test_package` because a guide linked to an unpackaged specification. Installed guides now refer to installed pages, with source-only paths shown separately. Both five-test package suites passed. The complete staged retry for `619faf3` passed 389 Python and three Blood tests, zero lint findings, in 246.82 seconds.
 * The [duplex check](duplex.md) for `033aa2b` passed 394 Python and three Blood tests, zero lint findings, in 288.76 seconds. Both checks used separate temporary exports of the exact staged files and covered the adapter and both archive suites. No installation was performed.

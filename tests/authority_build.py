@@ -80,3 +80,33 @@ def fresh(code):
             raise ValueError(f"review dry consent site {old}")
         code = code.replace(old, new)
     return code + "\n" + Path(__file__).with_name("consent.blood.in").read_text()
+
+
+def guarded(code):
+    """Check the still-current permit and stream guards between file chunks."""
+    code = fresh(code)
+    source = Path("src/samples.blood").read_text()
+    start, end = "priv fn program_file(", "priv fn material_frames("
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise ValueError("review reader boundaries")
+    # Keep the production reader's byte, sign, identity and close checks
+    # in the temporary copy. Only the post-configuration call uses it.
+    reader = start + source.partition(start)[2].partition(end)[0]
+    for old, new in (
+        (start, "priv fn recheck_file(permit: Option<std.time.Timer>, event: PollFd, "),
+        ("std.sys.Fs, Interrupt", "std.sys.Fs, Interrupt, Alsa, std.sys.Clock"),
+        ("if cancel is .Some(fd) { check_cancel(fd)? }",
+         "if cancel is .Some(fd) { check_stream(permit, fd, event)? }"),
+    ):
+        if reader.count(old) != 1:
+            raise ValueError("review guarded reader")
+        reader = reader.replace(old, new)
+    for old, new in (
+        ("let _ = program_file(source.path,", "let _ = recheck_file(permit, event, source.path,"),
+        ("                verify_dry_graph(binding, source, plan)?",
+         "                check_stream(permit, cancel, event)?\n                verify_dry_graph(binding, source, plan)?"),
+    ):
+        if code.count(old) != 1:
+            raise ValueError("review configured source and graph checks")
+        code = code.replace(old, new)
+    return code+"\n"+reader

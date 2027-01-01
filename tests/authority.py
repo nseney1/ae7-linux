@@ -10,7 +10,7 @@ import unittest
 
 from build_receiver import build
 from cli import Fixture
-from authority_build import fresh
+from authority_build import fresh, guarded
 from consent import Respond
 
 
@@ -33,7 +33,7 @@ class Authority(Respond, Fixture):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.binary = Path(temp.name) / "linked"
-        build(cls.binary, overlay=fresh)
+        build(cls.binary, overlay=guarded)
 
     def setUp(self):
         super().setUp()
@@ -68,6 +68,13 @@ class Authority(Respond, Fixture):
                    ALSA_CONFIG_PATH="/no/system/config")
         if profile:
             env["AE7_PROFILE"] = str(run / "memory")
+        if case == "after-recheck":
+            env.update(LD_PRELOAD=str(self.probe), AE7_CHECK_BODY=str(self.source),
+                       AE7_CHECK_PLAN=str(self.plan), AE7_CHECK_AT=str(self.check_at))
+            if self.check_cancel:
+                env["AE7_CHECK_CANCEL"] = "1"
+            if self.split_read:
+                env["AE7_CHECK_SPLIT"] = "1"
         result = self.invoke(self.args + (["--apply"] if apply else []), env, answer, reviewed, terminal, -1)
         if profile:
             self.profile = tuple(map(int, (run / "memory").read_text().split()))
@@ -115,6 +122,68 @@ class Authority(Respond, Fixture):
                     self.assertEqual(calls[0], (43, -11))
                     self.assertTrue(all(0 < req <= 43 and 0 < n <= req for req, n in calls[1:]))
                     self.assertEqual(sum(n for _, n in calls[1:]), 4097)
+
+    def enable_probe(self, *, split=False):
+        self.split_read = split
+        self.probe = self.root / "recheck.so"
+        subprocess.run(["clang-19", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared",
+                        Path(__file__).with_name("recheck_io.c"), "-o", self.probe], check=True, timeout=30)
+
+    def test_split_reread(self):
+        self.enable_probe(split=True)
+        self.check_at = 1
+        plan = self.plan.read_bytes()
+        for self.check_cancel, error in ((False, "fixture permission expired"), (True, "canceled by signal 2")):
+            result = self.transfer("after-recheck", error=error)
+            self.assertIn("(playback=0 capture=0)", result.stderr)
+            self.assertEqual(self.payload, b"")
+            self.assertEqual(self.streams[-2], "drop playback frames=0")
+            self.assertFalse(any(s.startswith(("io ", "drain", "write")) for s in self.streams))
+            self.closed()
+            # read_exact_at can still complete a pending chunk. No subsequent
+            # chunk or plan may be started once the change can be observed.
+            self.assertEqual([op for op in self.operations if op.startswith("read ")],
+                             ["read source 0 3", "read source 3 32765"])
+            self.assertEqual(self.source.read_bytes(), self.raw)
+            self.assertEqual(self.plan.read_bytes(), plan)
+
+    def test_expiry_during_reread(self):
+        self.enable_probe()
+        control = self.root / "prior"
+        build(control, overlay=fresh)
+        trial = self.binary
+        for self.binary in (control, trial):
+            for bits, stride in ((16, 4), (24, 8)):
+                for frames in (1, 4096, 4097, 8193):
+                    self.prepare(bits, frames)
+                    plan = self.plan.read_bytes()
+                    reads = [f"read source {i*stride} {min(frames-i, 4096)*stride}"
+                             for i in range(0, frames, 4096)] + [f"read plan 0 {len(plan)}"]
+                    self.check_at, self.check_cancel = 0, False
+                    self.transfer("after-recheck")
+                    self.closed()
+                    self.assertEqual(self.payload, self.expected)
+                    self.assertEqual([op for op in self.operations if op.startswith("read ")], reads)
+                    for self.check_at in range(1, len(reads)+1):
+                        for self.check_cancel, error in ((False, "fixture permission expired"),
+                                                         (True, "canceled by signal 2")):
+                            with self.subTest(guard=self.binary == trial, bits=bits, frames=frames,
+                                              at=self.check_at, cancel=self.check_cancel):
+                                result = self.transfer("after-recheck", error=error)
+                                self.assertIn("(playback=0 capture=0)", result.stderr)
+                                self.assertEqual(self.payload, b"")
+                                self.assertEqual([s for s in self.streams if s.startswith("drop ")],
+                                                 ["drop playback frames=0"])
+                                self.assertEqual(self.streams[-2], "drop playback frames=0")
+                                self.assertFalse(any(s.startswith(("io ", "drain", "write")) for s in self.streams))
+                                self.closed()
+                                # The prior reader checked SIGINT between source chunks,
+                                # but checked neither guard before the following plan.
+                                stops = self.binary == trial or (self.check_cancel and self.check_at < len(reads)-1)
+                                self.assertEqual([op for op in self.operations if op.startswith("read ")],
+                                                 reads[:self.check_at] if stops else reads)
+                                self.assertEqual(self.source.read_bytes(), self.raw)
+                                self.assertEqual(self.plan.read_bytes(), plan)
 
     def test_after_configuration_with_no_metadata_change(self):
         # Final graph whitespace or one low bit in the last sample changes
@@ -303,15 +372,21 @@ class Costs(unittest.TestCase):
     def test_challenge_comparison(self):
         self.comparison(True)
 
-    def comparison(self, fresh):
+    def test_guard_comparison(self):
+        self.comparison(False, guarded=True)
+
+    def comparison(self, fresh, guarded=False):
+        options = ["--guarded"] if guarded else ["--fresh"] if fresh else []
         result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("authority_cost.py"),
-                                 "--runs", "2", *(["--fresh"] if fresh else [])], capture_output=True, timeout=360)
+                                 "--runs", "2", *options], capture_output=True, timeout=360)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"/tmp/", result.stdout)
         self.assertNotIn(b"PLAY ", result.stdout+result.stderr)
         self.assertNotIn(str(Path.home()).encode(), result.stdout)
         data = json.loads(result.stdout)
         self.assertIs(data["fresh"], fresh)
+        if guarded:
+            self.assertIs(data["guarded"], True)
         self.assertNotEqual(data["binary"]["control"], data["binary"]["trial"])
         cases = {"one", "tail", "long16", "long24", "long32", "cancel-config",
                  "after-map-drop", "period-ready", "bad-close"}

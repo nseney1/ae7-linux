@@ -131,3 +131,72 @@ In all three maximum cases median paired CPU rose. In long24 the median loop CPU
 | Linked bound control | `c5e109c33b62af53096d69b759aaafac4be9dfd54b7c59d9064a56fc7f5d037d` |
 | Linked expiry trial | `f7e8228f623b9b598b0a13e7f844974baa6106e122133d1cb7128f726d4d274b` |
 | `build/fresh-pairs-06249629-021e-478c-bbe7-c9041799cdd6.json` | `fcdddc2ce18fe2d89cd9788a7a38c0539dfe0cc76a5d218ace5757f99e52f29e` |
+
+## Expiry while rechecking files
+
+**Trial plan, 2027-01-01 UTC.** An expiry between two checks can leave additional source and plan reads after a simulated stream is configured. Keep the final recheck. Do not accept a cached identity or plan alone. Keep one transfer owner, full source and graph comparisons, exact digital samples, cancellation, ALSA events and cleanup rules. This question concerns work after the first returned read that crosses the permission lifetime. No synchronous filesystem operation has a proven duration.
+
+1. In a linked test only, advance the monotonic clock past the synthetic lifetime during a selected successful `pread` after configuration. Keep the preloaded OS boundary separate from measured builds. Record returned sizes and offsets without storing source bytes. Also inject SIGINT at the same points. Include first, interior and final reads, a short final chunk, plan and no-expiry controls. Use only synthetic generated data and a temporary terminal.
+2. First require no subsequent chunk or plan read after expiry is observable. Count further reads on the previous bound fixture. Require zero accepted frames and no write or drain in both cases. Drop and close exactly once. A check between chunks cannot interrupt an already blocked call, undo earlier data or guarantee that the next call cannot race expiry.
+3. Only after observing the gap, compare a temporary copy of the same byte recheck with the permission, cancellation and mixer guards at chunk boundaries and before the graph. Never change the shipping path. Verify changed source and plan, byte-exact successful transfers, lifetime through drain and every existing preflight, revocation and cleanup case.
+4. Use the matched fresh-response fixture as control. Check all nine existing workloads on both builds with two warm-up pairs and 30 alternating measured pairs. Keep all costs and refusals, including short and empty paths. The aim is fewer avoidable file accesses under a failed review. No CPU or period improvement is assumed. Treat CPU, elapsed p95 and maximum memory increases above the [non-target comparison limits](native-cost.md#scalar-trial-conditions) as consequential and retain them with this result. A new live protocol would still need bounded setup, explicit operator approval and physical evidence.
+
+### Observed read boundaries
+
+**2027-01-01 UTC.** Before injection the [linked test](../../../tests/authority.py) completed successfully where expiry was expected. With the [OS boundary](../../../tests/recheck_io.c) in place the previous fixture stopped without transferring any samples. On the 8193-frame signed 24-bit case, after the first 32768-byte read it still read another 32768 bytes, the last eight bytes and the 222-byte plan. The source loop tested SIGINT alone between chunks. The permission and mixer checks bracketed the whole recheck.
+
+The [temporary reader](../../../tests/authority_build.py) now checks the permission and both stream guards before each 4096-frame chunk and before the plan. It preserves the production comparison of bytes, signed range, identity, size, close and final metadata. Both arms use the same synthetic challenges. No production code or user permission changed.
+
+The matrix below uses 1, 4096, 4097 and 8193 frames at 48000 Hz, with signed 16-bit and signed 24-bit input. Inject at each returned source chunk, then separately at the plan. Count **additional** reads after that event for both builds. Each injection produced zero accepted frames, no data submission or drain, one drop and one close. All eight no-injection cases in each build delivered the expected bytes. Sources and plans were unchanged.
+
+| Trigger | Cases per build | Prior cases with extra reads | Prior extra source reads / bytes | Prior extra plan reads / bytes | Guarded extra reads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Expiry | 22 | 14 | 8 / 49188 | 14 / 3067 | 0 |
+| SIGINT | 22 | 8 | 0 / 0 | 8 / 1750 | 0 |
+
+A separate test first saw a single 32768-byte read. After injecting a short OS return of three bytes, the exact-read operation finished its remaining 32765 bytes under either trigger. The guarded fixture then stopped without starting another chunk or reading the plan. The check cannot bound an in-progress operation, eliminate the race after a guard, or retract accepted data.
+
+### Measurement boundaries
+
+The first cost comparison rejected `--guarded` as an unknown argument. The two [linked builds](../../../tests/authority_cost.py) now differ only in the post-configuration guards. Run on the [same device-free setup](#matched-costs) with no concurrent project builds or injected clock. Each measurement reuses the same source and plan within a pair. The automated terminal response and scheduled stops are fixture boundaries. Tails reflect a busy shared host. The input count includes the entire file for refused cases even when no frames were accepted.
+
+Use base `e03ba82a82fb43efb28c2aa6da0de7f974102e41` and the working [input digest](../progress.md#inputs-and-offline-verification) `deee60855da82c03becb308daf156abfd11c028359a3359366b1bb83e4a3c835` before adding the separate short-read check. Linked control SHA-256 `61c39841cfd68b23fc39b7fc2bf7faab81e415313e3c813ed89597e38a3c06e9`. Guarded build SHA-256 `4c273d09139aeb35c0af4d15b2686ad26d46e3ad366840a2ffed328d9da38c77`. These symbolic fixture builds include temporary paths. The two shipping executables are compared separately.
+
+Use medians in ms, CPU median absolute deviation, paired CPU differences with the 10th and 21st ordered values, nearest-rank elapsed p95, maximum elapsed and maximum process VmHWM in KiB. Apply the [non-target criteria](native-cost.md#scalar-trial-conditions) to CPU, p95 and memory. These limits assess the experiment only.
+
+### Fresh and guarded
+
+**08:51:05–08:51:46 UTC.** 270 measured pairs. 92,282,940 input frames per arm. One-minute host load 14.40 → 14.08. Both arms together recorded 510751 minor and 0 major faults, 1077 voluntary and 4699 involuntary switches. Values below are fresh / guarded. Retained local report `build/guarded-pairs-b8a7f1d2-b2b1-46b9-b4ea-efe2af141098.json`, SHA-256 `b0684abcbcc30965b85834492b16c6b7151cb48de551fd6d73ab2d35576d1fc1`.
+
+| Case | Frames | CPU | Δ CPU (interval) | CPU MAD | Elapsed | p95 | Maximum | Max KiB | Missed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| one | 1 | 4.8905 / 4.9660 | +0.0905 (-0.0680 to +0.1870) | 0.1090 / 0.1865 | 6.6140 / 6.6712 | 9.2605 / 8.5761 | 9.4032 / 9.2406 | 4060 / 4064 | none |
+| tail | 4097 | 5.6580 / 5.7885 | +0.0785 (-0.0860 to +0.3690) | 0.5355 / 0.6655 | 6.9643 / 7.0749 | 7.9384 / 8.8586 | 8.1216 / 8.9777 | 4084 / 4108 | CPU, p95 |
+| long16 | 960000 | 195.8795 / 193.0435 | -1.4265 (-4.4290 to +1.5600) | 5.2835 / 4.8475 | 201.6294 / 199.2594 | 213.5103 / 218.9366 | 231.5400 / 220.3029 | 7788 / 7816 | none |
+| long24 | 960000 | 168.4540 / 177.2520 | +4.9705 (-1.5290 to +17.2410) | 12.8970 / 21.3030 | 171.2730 / 179.2681 | 214.9431 / 215.1744 | 220.4877 / 242.1167 | 11536 / 11568 | CPU |
+| long32 | 960000 | 181.7240 / 171.8540 | -0.1360 (-1.9920 to +5.8830) | 19.1530 / 20.6310 | 183.8597 / 174.1013 | 206.3404 / 213.2456 | 218.4524 / 226.8480 | 11552 / 11576 | none |
+| cancel-config | 48000 | 6.6110 / 6.6090 | -0.0095 (-0.1580 to +0.1260) | 0.3100 / 0.3430 | 9.2656 / 9.7619 | 13.5275 / 13.9493 | 14.8012 / 22.0982 | 4416 / 4440 | none |
+| after-map-drop | 48000 | 5.9685 / 5.9320 | +0.0135 (-0.2830 to +0.1270) | 0.3230 / 0.3125 | 7.7725 / 7.9419 | 13.3697 / 12.6031 | 13.8886 / 12.9305 | 4428 / 4436 | none |
+| period-ready | 48000 | 6.1305 / 5.8895 | -0.1200 (-0.2250 to +0.1300) | 0.5105 / 0.8055 | 7.7052 / 7.5214 | 15.9797 / 13.6709 | 30.1482 / 13.6773 | 4436 / 4416 | none |
+| bad-close | 48000 | 15.5050 / 15.3875 | -0.1460 (-0.3710 to +0.2270) | 0.4045 / 0.4350 | 17.9928 / 19.0014 | 22.9957 / 24.4860 | 23.9383 / 24.6449 | 4428 / 4452 | none |
+
+Each row below gives accepted frames, attempted data calls and median poll counts. Preparation and loop columns give median owner-thread CPU in ms from configuration to the first attempted write and from that write to close, respectively. If no data call occurred the interval did not start. The last column gives the 10th and 21st ordered differences in **loop** CPU.
+
+| Case | Hz | Bits | Frames | Accepted | Calls | Polls | Prep | Loop | Δ loop CPU interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| one | 44100 | 16 | 1 | 1 | 2 | 12 / 14 | 0.506 / 0.504 | 0.171 / 0.169 | -0.004 to +0.002 |
+| tail | 88200 | 24 | 4097 | 4097 | 128 | 390 / 393 | 0.490 / 0.488 | 0.911 / 0.895 | -0.037 to +0.024 |
+| long16 | 96000 | 16 | 960000 | 960000 | 29768 | 89310 / 89546 | 5.608 / 4.050 | 170.246 / 170.251 | -2.258 to +2.342 |
+| long24 | 96000 | 24 | 960000 | 960000 | 29768 | 89310 / 89546 | 4.700 / 5.261 | 143.475 / 151.091 | -1.240 to +9.026 |
+| long32 | 96000 | 32 | 960000 | 960000 | 29768 | 89310 / 89546 | 4.346 / 5.049 | 160.031 / 149.439 | -4.625 to +3.187 |
+| cancel-config | 48000 | 24 | 48000 | 0 | 0 | 0 / 0 | 0.000 / 0.000 | 0.000 / 0.000 | +0.000 to +0.000 |
+| after-map-drop | 48000 | 24 | 48000 | 0 | 0 | 0 / 0 | 0.000 / 0.000 | 0.000 / 0.000 | +0.000 to +0.000 |
+| period-ready | 48000 | 24 | 48000 | 0 | 0 | 3 / 16 | 0.000 / 0.000 | 0.000 / 0.000 | +0.000 to +0.000 |
+| bad-close | 48000 | 24 | 48000 | 48000 | 1490 | 4476 / 4489 | 0.839 / 0.847 | 9.073 / 9.016 | -0.109 to +0.067 |
+
+At maximum length each file required 235 source chunks. The guarded build recorded 236 additional polls including the plan. The upper CPU difference for the long 24-bit case reached +17.2410 ms. The 4097-frame comparison also exceeded the CPU and p95 limits. Peak memory stayed within the local limits on all nine cases. Keep the shorter revocation window as a fixture result only. Synchronous storage access and elapsed tails still preclude a live guarantee.
+
+```sh
+BLOOD_JOBS=2 python3 -B tests/authority.py
+BLOOD_JOBS=2 python3 -B tests/authority_cost.py --runs 30 --guarded
+```

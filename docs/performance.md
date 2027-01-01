@@ -86,6 +86,8 @@ On 2027-01-01 UTC a linked test checked the generated dry plan and every sample 
 
 A second 270 pairs compared two linked tests with that same dry check and an automated terminal reply. Adding a fresh challenge and a lifetime checked through drain increased paired median CPU by 1.150 ms on the ten-second 24-bit file. Elapsed p95 was 147.436 / 145.324 ms and maximum peak memory was 11544 / 11572 KiB. These are separate synthetic observations on 2027-01-01 UTC. They measure neither human response nor hardware delivery.
 
+Another 270 pairs on 2027-01-01 UTC measured checks before each source chunk and before reading the plan again. For ten seconds of signed 24-bit stereo at 96000 Hz this added 236 simulated guard polls. The median paired CPU difference was +4.9705 ms with the 10th and 21st differences at −1.5290 and +17.2410 ms. A 4097-frame tail also missed the elapsed p95 limit. Across 22 simulated expiry points the earlier check started 22 additional reads and the trial started none after the triggering chunk. A short read could still finish its chunk. The trial cannot bound filesystem delays or grant a live deadline. See the checkout's `docs/specs/audio-quality/dry-review.md` for each interruption and cost.
+
 ## File analysis cost
 
 On 2027-01-01 UTC the serial analyzer `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` ran against validation control `9dc1c262f20e8ab191133d0b02b063502a53c5d9298d187fe3ec3d74a79f37fd`. Both use Blood 0.0.29, Clang 19.1.1, generic x86-64 and the same snapshot reader, size, bytes and cancellation checks. The control reports only the frame count and existing transfer-scale peak. The difference includes executable startup and output formatting. The prior CLI has no analyzer timing.

@@ -21,8 +21,8 @@ fn magnitude(value: i64) -> u64 {
 // A nonempty prior snapshot selects verification. Read every byte again
 // and compare one chunk at a time, keeping the reviewed samples immutable.
 // Only the initial scan populates a new Program.
-priv fn program_file(path: str, format: str, frames: u64, prior: Program)
-    -> Program needs { std.sys.Fs } fails { Error } {
+priv fn program_file(path: str, format: str, frames: u64, prior: Program, cancel: Option<i32>)
+    -> Program needs { std.sys.Fs, Interrupt } fails { Error } {
     let checking = prior.frames != 0
     let align24 = format == "S24_IN32_LE"
     let narrow = format == "S16_LE"
@@ -44,6 +44,7 @@ priv fn program_file(path: str, format: str, frames: u64, prior: Program)
         }
         let offset: u64 = 0
         while offset < frames {
+            if cancel is .Some(fd) { check_cancel(fd)? }
             let count = std.num.min(4096, frames - offset)
             let bytes = std.sys.Fs.read_exact_at(file, offset * stride, count * stride)?
             // Reject an IEC preamble at any aligned stereo carrier frame,
@@ -100,12 +101,35 @@ priv fn program_file(path: str, format: str, frames: u64, prior: Program)
     }
 }
 
-fn selected_material(path: str, format: str, count: str, rate: u32) -> Program needs { std.sys.Fs } fails { Error } {
+priv fn material_frames(count: str, rate: u32) -> u64 fails { Error } {
     let frames = std.num.parse_u64(count) ?? 0
     if frames == 0 || frames > rate.to_u64() * 10 || "$frames" != count {
         fail Error { message: "invalid PCM frame count (maximum 10 seconds)" }
     }
-    program_file(path, format, frames, Program {})?
+    frames
+}
+
+fn selected_material(path: str, format: str, count: str, rate: u32) -> Program needs { std.sys.Fs, Interrupt } fails { Error } {
+    program_file(path, format, material_frames(count, rate)?, Program {}, .None)?
+}
+
+// Validate all fields before touching the source. No endpoint or ALSA format lookup.
+fn analysis_source(args: [str], cancel: i32) -> Program needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() != 6 || args[0] != "analyze" || args[1] != "pcm" ||
+       args[2].is_empty() || args[2].starts_with("-") {
+        fail Error { message: "invalid analysis request" }
+    }
+    for arg in args {
+        if arg.starts_with("--") { fail Error { message: "invalid analysis request" } }
+    }
+    let rate: u32 = match args[3] {
+        "44100" => 44100, "48000" => 48000, "88200" => 88200, "96000" => 96000,
+        _ => fail Error { message: "invalid PCM rate" }
+    }
+    if args[4] != "S16_LE" && args[4] != "S24_IN32_LE" && args[4] != "S32_LE" {
+        fail Error { message: "invalid PCM format" }
+    }
+    program_file(args[2], args[4], material_frames(args[5], rate)?, Program {}, .Some(cancel))?
 }
 
 fn material_text(source: Program, plan: ProbePlan) -> str {
@@ -115,9 +139,9 @@ fn material_text(source: Program, plan: ProbePlan) -> str {
     text
 }
 
-fn verify_program(source: Program) needs { std.sys.Fs } fails { Error } {
+fn verify_program(source: Program) needs { std.sys.Fs, Interrupt } fails { Error } {
     if source.frames == 0 { return }
-    let _ = program_file(source.path, source.source_format, source.frames, source) catch {
+    let _ = program_file(source.path, source.source_format, source.frames, source, .None) catch {
         Error { message } => fail Error { message: "stale PCM source: $message" }
     }
 }

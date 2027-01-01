@@ -207,6 +207,14 @@ class Package(unittest.TestCase):
             hashlib.md5((root / path).read_bytes(), usedforsecurity=False).hexdigest() + "  " + path
             for path in sorted(payload)])
         self.assertIn(self.help_text, read(root / executable, "--help"))
+        if self.command == "ae7":
+            sample = self.work / "synthetic.raw"
+            sample.write_bytes(bytes(8))
+            args = (sample, "48000", "S16_LE", "2")
+            self.assertIn(b'"ae7.analysis.v1"', read(root / executable, "analyze", "pcm", *args))
+            refused = run(root / executable, "analyze", "energy", *args)
+            self.assertEqual((refused.returncode, refused.stdout, refused.stderr),
+                             (1, b"", b"ae7: invalid analysis request\n"))
         self.assertEqual(read(root / executable, "--version"), f"ae7-linux {VERSION}\n".encode())
         # Standalone guides must not depend on unpackaged sources or specs.
         for path in (root / doc).rglob("*.md"):

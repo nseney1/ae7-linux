@@ -13,6 +13,7 @@ pub fn watch_ms(value: str) -> i32 fails { Error } {
 fn help() -> str {
     let text = "usage: ae7 status [--levels] [--watch MS]    Read driver dB optionally and wait for at most one event (1..60000 ms)\n"
     text.push("       ae7 --version\n")
+    text.push("       ae7 analyze pcm FILE RATE FORMAT FRAMES    Offline stereo sample peak and RMS, no playback\n")
     text.push("       ae7 route TARGET [VALUE] [--accept-levels] [--restore] [--apply]\n")
     text.push("       ae7 route set CONTROL VALUE [--restore] [--apply]\n")
     text.push("       ae7 route channel GROUP INDEX RAW|on|off [--and TARGET ...] [--restore] [--apply]\n")
@@ -39,7 +40,7 @@ fn help() -> str {
     text.push("For digital tests add --receiver pcm after any rate/format, before sizes. Terminal confirmation only.\n")
     text.push("PCM sizes  32..1024 frames per period, 2..8 whole periods per buffer. Defaults 128 and 512 frames.\n\n")
     text.push("The headphones test temporarily selects Headphone for the card or SB1521 and restores the route.\n")
-    text.push("Saving creates a new file. Loading, routing and PCM commands preview by default.\n")
+    text.push("Saving creates a new file. Loading, routing and stream commands preview by default.\n")
     text.push("--apply requires confirmation. EOF and rejection cancel.\n")
     text.push("File playback, recording, digital playback tests and optical bursts require a terminal.\n")
     text.push("For other live requests end a preview with --save-review NEW_FILE, then use --expect FILE --apply\n")
@@ -191,8 +192,14 @@ fn run(input: [str]) -> str needs { std.sys.Random, std.os.Libc, FileOwner, Inte
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, FileOwner, Interrupt, Alsa, Mixer, Pcm, Writer, OpticalAdapter } {
         try {
-            let output = run(std.os.args())?
-            std.sys.Stdio.write_out(output)?
+            let args = std.os.args()
+            if !args.is_empty() && args[0] == "analyze" {
+                let output = analyze(args)?
+                std.sys.Stdio.write_out_no_sigpipe(output)?
+            } else {
+                let output = run(args)?
+                std.sys.Stdio.write_out(output)?
+            }
             0
         } catch {
             Error { message } => {

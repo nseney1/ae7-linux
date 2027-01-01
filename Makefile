@@ -37,6 +37,15 @@ build/sound.so: tests/sound.c | build
 build/pcm.so: tests/pcm.c | build
 	clang-19 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared $< -ldl -lasound -o $@
 
+build/analysis_io.so: tests/analysis_io.c | build
+	clang-19 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared $< -o $@
+
+.PHONY: test-analysis
+test-analysis: build/ae7 build/analysis_io.so build/pcm.so
+	python3 -B tests/analysis.py
+	python3 -B tests/analysis_trace.py
+	python3 -B tests/analysis_cost.py --test
+
 build/ae7-receiver-test: Makefile package.blood build/version.blood $(wildcard src/*.blood) tests/receiver.blood.in tests/build_receiver.py tests/sound.c tests/pcm.c | build
 	python3 tests/build_receiver.py
 	test -x "$@" && touch --no-create --no-dereference "$@"
@@ -50,7 +59,7 @@ check-docs: build/ae7
 test-corpus:
 	python3 -B tests/test_corpus.py
 
-test: build/ae7 build/sound.so build/pcm.so build/ae7-receiver-test test-corpus check-docs
+test: build/ae7 build/sound.so build/pcm.so build/ae7-receiver-test test-corpus check-docs test-analysis
 	python3 -B tests/test_check_docs.py
 	blood test
 	python3 tests/cli.py
@@ -86,7 +95,7 @@ isolation-fixtures: build/ae7 build/sound.so build/pcm.so build/ae7-receiver-tes
 		--symlink usr/lib64 /lib64 --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
 		--dev /dev --proc /proc --tmpfs /tmp --ro-bind "$(CURDIR)/tests" /work/tests \
 		--ro-bind "$(CURDIR)/build" /work/build --chdir /work -- \
-		/usr/bin/python3 -B tests/isolated_transfers.py
+		/bin/sh -ec 'python3 -B tests/isolated_transfers.py && python3 -B tests/analysis_trace.py --isolated'
 
 package test-package: build/ae7
 	$(MAKE) -f packaging/Makefile $@

@@ -8,6 +8,10 @@ This guide covers the Creative AE-7 and SB1521 and the audio principles behind t
 
 With an installed CLI, run these as your ordinary user from any directory. In a development checkout, build first and substitute `./build/ae7` for `ae7` from the repository root.
 
+**Check the file first.** If `example.raw` holds two stereo frames of [16-bit raw PCM](signal.md#formats) at 48 kHz, run `ae7 analyze pcm example.raw 48000 S16_LE 2`. Compare the [sample peak and RMS](dynamics.md#levels) for left and right. A silent right channel here means every right sample in the file was zero. The check needs no sound device. Keep the [summary](../commands.md#offline-analysis) private.
+
+**Check the card separately.** With sound device access, run
+
 ```sh
 ae7 --version
 ae7 status --levels
@@ -34,7 +38,7 @@ A listener heard left then right through this socket on one Mint system. The rec
 
 ## Before a live test
 
-All audio examples here stop at preview. Opening a PCM device, writing controls, playing sound, recording or raising gain requires fresh, specific permission. Check the preview again just before the operation, including its return path. Allow for an unexpected switch to speakers. Start attenuated, with the knob low, headphones off your ears and other playback stopped. Stop on unexpected noise, routing or level changes. Check the current status again after any interruption.
+All stream examples here stop at preview. Opening a PCM device, writing controls, playing sound, recording or raising gain requires fresh, specific permission. Check the preview again just before the operation, including its return path. Allow for an unexpected switch to speakers. Start attenuated, with the knob low, headphones off your ears and other playback stopped. Stop on unexpected noise, routing or level changes. Check the current status again after any interruption.
 
 Sound exposure depends on level and duration. Absolute sound pressure at your ears requires a calibrated measurement. A mixer value, digital peak or codec bitrate cannot establish it. See [WHO safe listening guidance](https://www.who.int/news-room/questions-and-answers/item/deafness-and-hearing-loss-safe-listening/) and the [NIOSH discussion of exposure duration](https://www.cdc.gov/niosh/noise/about/noise.html).
 

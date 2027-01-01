@@ -1,0 +1,125 @@
+namespace ae7
+
+// Each widened square fits in 63 bits. Even for 960000 frames per
+// channel, each sum fits exactly in binary64. Keep every low-word carry.
+@derive(Copy)
+struct ChannelEnergy {
+    hi: u64 = 0
+    lo: u64 = 0
+    peak: u64 = 0
+    zeros: u64 = 0
+    positive: u64 = 0
+    negative: u64 = 0
+}
+
+struct StereoEnergy {
+    left: ChannelEnergy = ChannelEnergy {}
+    right: ChannelEnergy = ChannelEnergy {}
+    scale: i64
+}
+
+priv fn accumulate(mut channel: ChannelEnergy, sample: i64, scale: i64) {
+    let value = magnitude(sample)
+    let square = value * value
+    channel.hi = channel.hi + (square >> 32)
+    channel.lo = channel.lo + (square & 0xffffffff)
+    channel.peak = std.num.max(channel.peak, value)
+    if sample == 0 { channel.zeros = channel.zeros + 1 }
+    if sample == -scale { channel.negative = channel.negative + 1 }
+    if sample == scale - 1 { channel.positive = channel.positive + 1 }
+}
+
+fn stereo_energy(source: Program, cancel: i32) -> StereoEnergy needs { Interrupt } fails { Error } {
+    let scale: i64 = match source.source_format {
+        "S16_LE" => 32768, "S24_IN32_LE" => 8388608, "S32_LE" => 2147483648,
+        _ => fail Error { message: "invalid PCM format" }
+    }
+    let result = StereoEnergy { scale }
+    let offset: u64 = 0
+    while offset < source.frames {
+        check_cancel(cancel)?
+        let end = std.num.min(offset + 4096, source.frames)
+        if scale == 32768 {
+            for frame in offset..end {
+                accumulate(mut result.left, source.narrow[frame * 2].to_i64(), scale)
+                accumulate(mut result.right, source.narrow[frame * 2 + 1].to_i64(), scale)
+            }
+        } else {
+            // program_file validated and shifted each 24-bit sample by eight.
+            let divisor: i64 = if scale == 8388608 { 256 } else { 1 }
+            for frame in offset..end {
+                let left = source.wide[frame * 2].to_i64()
+                let right = source.wide[frame * 2 + 1].to_i64()
+                if left % divisor != 0 || right % divisor != 0 {
+                    fail Error { message: "invalid signed 24-bit source sample" }
+                }
+                accumulate(mut result.left, left / divisor, scale)
+                accumulate(mut result.right, right / divisor, scale)
+            }
+        }
+        offset = end
+    }
+    result
+}
+
+@derive(std.Json)
+struct ChannelSummary {
+    slot: str
+    zeros: u64
+    positive_full_scale: u64
+    negative_full_scale: u64
+    peak_abs: u64
+    peak_dbfs: Option<f64> = .None
+    rms_dbfs: Option<f64> = .None
+    state: str = "silence"
+}
+
+@derive(std.Json)
+struct AnalysisSummary {
+    schema: str = "ae7.analysis.v1"
+    rate_hz: u64
+    format: str
+    frames: u64
+    channels: Vec<ChannelSummary>
+}
+
+priv fn summarize(slot: str, data: ChannelEnergy, scale: f64, frames: u64) -> ChannelSummary fails { Error } {
+    let row = ChannelSummary { slot: slot.clone(), zeros: data.zeros, positive_full_scale: data.positive,
+                               negative_full_scale: data.negative, peak_abs: data.peak }
+    if data.peak == 0 { return row }
+    let energy = data.hi.to_f64() * 4294967296.0 + data.lo.to_f64()
+    let peak = 20.0 * (data.peak.to_f64() / scale).log10()
+    let rms = 10.0 * (energy / (scale * scale * frames.to_f64())).log10()
+    if !peak.is_finite() || !rms.is_finite() { fail Error { message: "invalid digital level" } }
+    row.peak_dbfs = .Some(peak)
+    row.rms_dbfs = .Some(rms)
+    row.state = "signal"
+    row
+}
+
+// std.os.args replaces invalid UTF-8. Never open the replacement spelling.
+fn check_analysis_path() needs { std.sys.Env } fails { Error } {
+    if std.os.arg_bytes(2) is .Some(raw) {
+        if std.bytes.is_valid_utf8(raw.into_vec()) { return }
+    }
+    fail Error { message: "invalid analysis request" }
+}
+
+// Finish cancellation and restore the signal mask before a blocking sink.
+fn analyze(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, Interrupt } fails { Error } {
+    check_analysis_path()?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let source = analysis_source(args, token.fd)?
+    let totals = stereo_energy(source, token.fd)?
+    let summary = AnalysisSummary {
+        rate_hz: std.num.parse_u64(args[3]) ?? 0, format: source.source_format.clone(), frames: source.frames,
+        channels: [summarize("FL", totals.left, totals.scale.to_f64(), source.frames)?,
+                   summarize("FR", totals.right, totals.scale.to_f64(), source.frames)?]
+    }
+    let output = std.json.encode(summary)
+    output.push("\n")
+    if output.len() > 4096 { fail Error { message: "analysis summary too large" } }
+    check_cancel(token.fd)?
+    output
+}

@@ -2,6 +2,9 @@
 .SH NAME
 ae7 \- inspect and control a Creative Sound Blaster AE-7 through ALSA
 .SH SYNOPSIS
+.B ae7 analyze pcm
+.I FILE RATE FORMAT FRAMES
+.br
 .B ae7 status
 .RB [ \-\-levels ]
 .RB [ \-\-watch " MS" ]
@@ -25,6 +28,10 @@ ae7 \- inspect and control a Creative Sound Blaster AE-7 through ALSA
 .B ae7
 .BR \-\-help " | " \-\-version
 .SH DESCRIPTION
+Use
+.B ae7 analyze pcm
+without a sound card or desktop session.
+For hardware requests,
 .B ae7
 identifies a single SB1800 by PCI subsystem, HDA codec and driver.
 It resolves the current ALSA card at run time.
@@ -36,11 +43,37 @@ A control value alone cannot identify the connected socket.
 Use
 .B \-\-help
 for the full grammar.
-Routing, profile loading and PCM requests show a preview by default.
+Routing, profile loading and stream requests show a preview by default.
 A preview can read a named source file.
 It never opens a PCM stream or writes a mixer control.
 Saving a profile or review creates a file.
 .SH COMMANDS
+.TP
+.B analyze pcm
+Read one regular file on a trusted local filesystem.
+Supply the exact number of headerless left/right stereo frames,
+from one frame through ten seconds.
+Use 44100, 48000, 88200 or 96000 Hz.
+Enter decimal numbers without signs or leading zeros.
+Choose signed little-endian S16_LE, S24_IN32_LE or S32_LE.
+S16_LE uses four bytes per frame, the others eight.
+Each 24-bit value must occupy the low bits of a sign-extended four-byte word.
+Use a UTF-8 path and add ./ before a name starting with a dash.
+The reader rejects a final symlink.
+An aligned IEC 61937 preamble causes refusal even on a chance match.
+This command accepts no options, creates no files and performs no
+device discovery, playback or gain adjustment.
+.IP
+On success, stdout contains one private
+.B ae7.analysis.v1
+JSON line of at most 4096 bytes including the newline.
+Each channel (FL then FR) reports zeros, positive and negative full-scale
+counts, absolute sample peak in source units, peak dBFS and whole-file
+RMS dBFS relative to the magnitude of the format's negative limit.
+A silent channel has state silence and null dB values.
+The result describes the sampled file only.
+It cannot establish true peak, programme loudness or sound pressure.
+Discard stdout after a failed or interrupted command, even for a complete line.
 .TP
 .B status
 Show mixer keys, raw values, ranges, enumeration choices and endpoint
@@ -189,6 +222,12 @@ Zero for success, including a completed preview or a watch timeout.
 A preview can explain why an application would be blocked.
 One for errors, including a canceled operation or incomplete recovery.
 .SH EXAMPLES
+Analyze an eight-byte stereo file without sound hardware.
+.PP
+.nf
+ae7 analyze pcm example.raw 48000 S16_LE 2
+.fi
+.PP
 The following commands inspect or preview only.
 .PP
 .nf
@@ -200,7 +239,7 @@ ae7 pcm reference sb1521\-3.5 manual
 .SH NOTES
 An XRUN, disconnection or conflicting mixer event stops the transfer.
 Interrupt with Ctrl-C and allow cleanup to finish.
-Read status again after an error.
+Read status again after a hardware error.
 Unplugging the device or killing the process can prevent recovery.
 .SH SEE ALSO
 .BR ae7\-desktop (1),

@@ -8,5 +8,7 @@ ae7-linux (0.1.0~dev1) UNRELEASED; urgency=low
   * Build the optional desktop comparison separately.
   * Include a manual page for each command, an offline command reference
     and user guides on audio quality, listening and measurement.
+  * Add ae7 analyze pcm for offline stereo sample peaks, RMS and signed
+    full-scale counts in a private JSON summary. No playback or card access.
 
  -- ae7-linux local development <noreply@ae7-linux.invalid>  Thu, 31 Dec 2026 21:25:11 +0000

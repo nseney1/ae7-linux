@@ -8,6 +8,7 @@ Native Linux controls and audio checks for the Creative Sound Blaster AE-7 (SB18
 
 | I want to | Start here |
 | --- | --- |
+| Check a stereo file without a sound card | [Offline analysis](#offline-analysis) and [read the levels](docs/audio/dynamics.md#levels) |
 | Check the card or choose the correct socket | [Build and inspect](#build-and-inspect) and [connect the module](#using-the-desktop-module) |
 | Find a command, option or confirmation requirement | [Command reference](docs/commands.md) |
 | Understand audio quality, compression and measurement | [Audio guide](docs/audio/README.md) |
@@ -20,18 +21,37 @@ An installed development package includes `man ae7`. The optional adapter provid
 
 ## Build and inspect
 
-Use Linux x86-64 with [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29), Clang 19, Make and the ALSA development library. From the repository root, as a normal user with sound device access, run
+Use Linux x86-64 with [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29), Clang 19, Make and the ALSA development library. From the repository root, as an ordinary user, run
 
 ```sh
 make
 ./build/ae7 --version
 ./build/ae7 --help
+```
+
+After building, the executable works from any directory. No driver installation or service changes are needed.
+
+### Offline analysis
+
+For a [raw stereo file](docs/testing.md#offline-analysis) containing exactly two 16-bit frames at 48 kHz, run
+
+```sh
+./build/ae7 analyze pcm example.raw 48000 S16_LE 2
+```
+
+This reads eight bytes and prints one private JSON line with the sample peak, RMS, zeros and signed full-scale counts for each channel. It needs no sound card, plays nothing and changes no levels. Specify the actual [format and frame count](docs/commands.md#offline-analysis) of your file. A digital peak cannot tell you how loud a headphone will sound.
+
+### Inspect the card
+
+With normal sound device access, run
+
+```sh
 ./build/ae7 status
 ./build/ae7 status --levels
 ./build/ae7 status --watch 1000
 ```
 
-After building, the executable works from any directory. No driver installation or service changes are needed. Status identifies the PCI device, subsystem and codec, opens the verified hardware control read-only, and lists endpoints and mixer values. The watch adds at most one event or a timeout in milliseconds. Availability is a snapshot.
+Status identifies the PCI device, subsystem and codec, opens the verified hardware control read-only, and lists endpoints and mixer values. The watch adds at most one event or a timeout in milliseconds. Availability is a snapshot.
 
 `--levels` adds separate per-channel driver dB rows and works with `--watch`. A raw maximum can exceed 0 dB. Master and Front have different scales. These readings cannot establish sound pressure at the headphones.
 

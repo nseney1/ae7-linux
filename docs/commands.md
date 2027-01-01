@@ -1,6 +1,6 @@
 # ae7 command reference
 
-Run `ae7 --help` for the installed syntax. In a checkout, build with `make` and substitute `./build/ae7`. Uppercase words stand for values. Brackets mark optional arguments and a vertical bar separates choices. Quote labels containing spaces. The CLI identifies the AE-7 each time.
+Run `ae7 --help` for the installed syntax. In a checkout, build with `make` and substitute `./build/ae7`. Uppercase words stand for values. Brackets mark optional arguments and a vertical bar separates choices. Quote labels containing spaces. Hardware requests identify the AE-7 each time.
 
 ## Start here
 
@@ -14,6 +14,30 @@ These commands identify the build, read controls and preview a configuration. A 
 
 - `ae7 --version` prints the package version without accessing audio.
 - `ae7 status [--levels] [--watch MS]` reads the hardware once. Add driver dB scales or wait 1 to 60000 ms for at most one event. Run again to refresh. Driver dB values cannot tell you the sound pressure at your ears.
+
+## Offline analysis
+
+- `ae7 analyze pcm FILE RATE FORMAT FRAMES` reads one local stereo file and reports digital levels. It accepts no options, prompts for nothing and creates no file. It never queries the card, contacts a sound service, plays samples or changes gain.
+
+Use a regular file on a trusted local filesystem. Supply headerless signed little-endian samples in left, right order. The path must be valid UTF-8. Use `./-file` for a name starting with a dash. Supply decimal numbers without signs or leading zeros.
+
+| Argument | Accepted values |
+| --- | --- |
+| RATE | 44100, 48000, 88200 or 96000 Hz |
+| FORMAT | `S16_LE` uses four bytes per frame. `S24_IN32_LE` and `S32_LE` use eight. Right-justify and sign-extend each 24-bit sample. |
+| FRAMES | Exact number of stereo pairs, from 1 through 10 × RATE |
+
+Success returns 0 and prints one UTF-8 JSON line of at most 4096 bytes including the newline. The object identifies its `schema` as `ae7.analysis.v1` and includes `rate_hz`, `format`, `frames` and a `channels` array.
+
+| Field | Meaning |
+| --- | --- |
+| `slot` | `FL` first, then `FR` |
+| `zeros`, `positive_full_scale`, `negative_full_scale` | Per-channel counts of zero and of the most positive and most negative values the source format can represent |
+| `peak_abs` | Largest magnitude in original integer units, including for 24-bit input |
+| `state` | `silence` if every sample is zero, otherwise `signal` |
+| `peak_dbfs`, `rms_dbfs` | Sample peak and whole-channel RMS relative to [digital full scale](audio/dynamics.md#levels). Both are `null` for silence. |
+
+Keep the summary private. Use it only after a successful exit and a complete line. Ordinary errors return 1 and print an `ae7:` diagnostic on stderr. Discard any output after an interruption or write failure. See the [worked example and input checks](testing.md#offline-analysis).
 
 ## Controls and profiles
 

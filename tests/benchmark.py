@@ -26,7 +26,7 @@ def check_fixture(exe, env, log):
         raise RuntimeError(f"refuse to test without isolated loader {result.stderr!r}")
 
 
-def sample(exe, args, env, fixture):
+def sample(exe, args, env, fixture, *, details=False):
     fixture.log.write_bytes(b"")
     pcm = Path(env["AE7_PCM_LOG"])
     pcm.write_bytes(b"")
@@ -78,11 +78,17 @@ def sample(exe, args, env, fixture):
     cpu_ms = (current.ru_utime + current.ru_stime - previous.ru_utime - previous.ru_stime) * 1000
     switches = current.ru_nvcsw + current.ru_nivcsw - previous.ru_nvcsw - previous.ru_nivcsw
     if cpu:
-        return observed, dict(cpu_ms=cpu_ms, wall_ms=elapsed, peak_kib=high, switches=switches,
-                              user_ms=(current.ru_utime - previous.ru_utime) * 1000,
-                              system_ms=(current.ru_stime - previous.ru_stime) * 1000,
-                              prep_ms=before_io / 1e6, io_ms=loop / 1e6, post_ms=int(values[7]) / 1e6,
-                              sample_calls=calls, polls=polls, ready=wakes, info_queries=queries)
+        fields = dict(cpu_ms=cpu_ms, wall_ms=elapsed, peak_kib=high, switches=switches,
+                      user_ms=(current.ru_utime - previous.ru_utime) * 1000,
+                      system_ms=(current.ru_stime - previous.ru_stime) * 1000,
+                      prep_ms=before_io / 1e6, io_ms=loop / 1e6, post_ms=int(values[7]) / 1e6,
+                      sample_calls=calls, polls=polls, ready=wakes, info_queries=queries)
+        if details:
+            fields.update(minor_faults=current.ru_minflt - previous.ru_minflt,
+                          major_faults=current.ru_majflt - previous.ru_majflt,
+                          voluntary=current.ru_nvcsw - previous.ru_nvcsw,
+                          involuntary=current.ru_nivcsw - previous.ru_nivcsw)
+        return observed, fields
     return (elapsed, cpu_ms, high, switches, before_io / 1e6, loop / 1e6,
             fixture_cpu / 1e6, (loop - fixture_cpu) / 1e6, calls, polls, wakes)
 
@@ -189,7 +195,7 @@ def check_accepted(executables, args, env, fixture):
     return expected.hex()
 
 
-def cpu_work(name, executables, hashes, repeats, fixture, base_env):
+def cpu_work(name, executables, hashes, repeats, fixture, base_env, observations):
     args, scenario, modes = workload(name, fixture)
     expected = None
     for quantum in modes:
@@ -199,9 +205,17 @@ def cpu_work(name, executables, hashes, repeats, fixture, base_env):
         if args[1:2] == ["play"] and "--apply" in args:
             row["accepted_sha256"] = check_accepted(executables, args, env, fixture)
         stats = {key: [] for key, _ in executables}
+        if observations:
+            row.update(warmup=[], observations=[])
         for index in range(repeats + 2):
-            for key, binary in executables[::1 if index % 2 == 0 else -1]:
-                result, metrics = sample(binary, args, env, fixture)
+            order = executables[::1 if index % 2 == 0 else -1]
+            if observations:
+                pair = {"order": [name for name, _ in order]}
+                row["warmup" if index < 2 else "observations"].append(pair)
+            for key, binary in order:
+                result, metrics = sample(binary, args, env, fixture, details=observations)
+                if observations:
+                    pair[key] = metrics
                 if expected is None:
                     expected = result
                 if result != expected:
@@ -222,7 +236,7 @@ def cpu_work(name, executables, hashes, repeats, fixture, base_env):
         yield row
 
 
-def run(executables, cpu_cases=(), repeats=30):
+def run(executables, cpu_cases=(), repeats=30, observations=False):
     if os.path.lexists("/dev/snd"):
         raise SystemExit("benchmark requires an environment without /dev/snd")
     fixture = Fixture()
@@ -243,7 +257,7 @@ def run(executables, cpu_cases=(), repeats=30):
             check_fixture(exe, env, fixture.log)
         if cpu_cases:
             rows = [row for name in cpu_cases
-                    for row in cpu_work(name, executables, hashes, repeats, fixture, env)]
+                    for row in cpu_work(name, executables, hashes, repeats, fixture, env, observations)]
             print(json.dumps(rows, sort_keys=True))
             return
         print("case build first_ms median_ms p95_ms cpu_ms hwm_KiB switches prep_ms "
@@ -274,7 +288,10 @@ if __name__ == "__main__":
     parser.add_argument("--runs", type=int, help="even CPU repetitions per binary after two warmups (default 30)")
     parser.add_argument("--compare", type=Path, help="trusted earlier build with the same CLI behavior")
     parser.add_argument("--sha256", help="expected digest of the earlier build")
+    parser.add_argument("--observations", action="store_true", help="include CPU samples and warmups")
     options = parser.parse_args()
+    if options.observations and not options.cpu:
+        parser.error("--observations requires --cpu")
     if not options.cpu and any(opt is not None for opt in
                                (options.case, options.runs, options.compare, options.sha256)):
         parser.error("--case, --runs, --compare and --sha256 require --cpu")
@@ -292,4 +309,4 @@ if __name__ == "__main__":
             parser.error("comparison binary hash mismatch")
         builds.append(("before", options.compare.resolve()))
     cases = (options.case or CPU_CASES) if options.cpu else ()
-    run([*builds, ("current", BUILD / "ae7")], cases, options.runs or 30)
+    run([*builds, ("current", BUILD / "ae7")], cases, options.runs or 30, options.observations)

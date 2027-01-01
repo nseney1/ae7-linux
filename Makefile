@@ -60,6 +60,7 @@ test-quality: build/version.blood build/sound.so build/analysis_io.so build/pcm.
 	python3 -B tests/spatial.py
 	python3 -B tests/codecs.py
 	python3 -B tests/restoration.py
+	python3 -B tests/batches.py
 	python3 -B tests/period.py
 	python3 -B tests/quality_cost.py --test
 	python3 -B tests/quality_evidence_tests.py

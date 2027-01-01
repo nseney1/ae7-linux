@@ -70,6 +70,15 @@ ssize_t read(int fd, void *buf, size_t len) {
     static int checks;
     if (closed && len == 128 && scenario("calculation") && ++checks == 2) raise(SIGINT);
     if (len == 128 && scenario("adaptive") && ++checks == 41) raise(SIGINT);
+    if (len == 128 && scenario("batch") && ++checks == 3) {
+        /* Interrupt the owner just after its second pre-dispatch check.
+           It must observe the pending signal after joining this group. */
+        ssize_t n = syscall(SYS_read, fd, buf, len);
+        int saved = errno;
+        raise(SIGINT);
+        errno = saved;
+        return n;
+    }
     return syscall(SYS_read, fd, buf, len);
 }
 

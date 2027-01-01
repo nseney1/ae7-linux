@@ -262,6 +262,10 @@ The disposable `analysis_workers.py` build uses the production estimator with ei
 
 Only a batch reduced elapsed time, with extra CPU and context switches. No fixed thread count, extension set or processor model is assumed. An optional offline batch path would need its own latency, CPU and output checks. The production CLI uses no worker pool.
 
+### Bounded batches
+
+On 2027-01-01 UTC a second trial limited each dispatch to four synthetic markers and tested partial groups, changed input, missing capacity and interruption. In 360 pairs, all ten pooled workloads cost more total CPU than their matched serial controls. At four active jobs, 32 sparse sets added 1.869 ms median paired CPU. Elapsed p95 fell from 4.438 to 3.246 ms while group p99 rose from 162.3 to 506.7 µs. Maximum peak RSS rose from 3156 to 3484 KiB. An isolated trace found five new threads for that job limit and zero in either serial fallback. Use `BLOOD_JOBS=2 python3 -B tests/batches.py --runs 30` after the offline fixture build. The source record `docs/specs/audio-quality/batches.md` gives the negative controls, clock limits, dense cases and the separate stack mapping observations. No worker change was made to the CLI.
+
 ### Cost relative to the original review
 
 The separate instrumented run used the reviewed `da62ed00` executable identified above, earlier than the CPU comparison build. These two programs perform different amounts of validation. Here the per-call clocks remain enabled in both, on the same simulated boundary. Columns are milliseconds except memory, context switches and counts.

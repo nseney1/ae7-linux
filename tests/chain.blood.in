@@ -199,7 +199,7 @@ priv fn freeze_chain(raw: str) -> FrozenComparison needs { std.sys.Fs, Interrupt
     out.bytes = frozen.len()
     // Measure exactly the packed integer result at its own rate. Never
     // authorize a ceiling from the finite detector or emit the trace.
-    let peaks = reconstruct(words, out.factor)
+    let peaks = reconstruct(words, out.factor, token.fd)?
     out.sample_peak = [peaks.sample_peak, peaks.right_sample_peak]
     out.peak = [peaks.peak, peaks.right_peak]
     check_cancel(token.fd)?

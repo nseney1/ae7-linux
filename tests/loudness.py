@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
+from peaks import convolution
 from quality_build import ROOT, build
 from resample import direct, kernel, ratio
 
@@ -141,6 +142,27 @@ def reference(raw, rate=RATE):
                 short_term=level(long[-1]) if long else None)
 
 
+def candidate(raw, target):
+    """Independent direct-form reading, then decimal scale and ties to even."""
+    before = reference(raw)["integrated"]
+    if before[-1] is None or before[-1] < target:
+        return before, None
+    with localcontext() as ctx:
+        ctx.prec = 50
+        scale = Decimal(10)**((Decimal(str(target))-Decimal(str(before[-1])))/20)
+        values = struct.unpack(f"<{len(raw)//2}h", raw)
+        table = {x: round(Decimal(x)*scale) for x in set(values)}
+        return before, struct.pack(f"<{len(values)}h", *(table[x] for x in values))
+
+
+def final_peaks(raw):
+    frames = list(struct.iter_unpack("<hh", raw))
+    sample = max(abs(x) for f in frames for x in f)/32768
+    peak = max(max(map(abs, convolution([x << 16 for x in side], 4))) if any(side) else 0
+               for side in zip(*frames, strict=True))
+    return sample, peak
+
+
 class Loudness(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -166,6 +188,109 @@ class Loudness(unittest.TestCase):
                              len(raw)//(4 if fmt == "S16_LE" else 8), *suffix)
         self.assertEqual(sample.read_bytes(), raw)
         return result
+
+    def test_explicit_lower_target(self):
+        raw = signal((4, 16384, 0))
+        (self.root/"source").write_bytes(raw)
+        _, expected = candidate(raw, -30)
+        (self.root/"oracle").write_bytes(expected)
+        out = self.invoke("target", "19200", "-30", "0.9", "observe")
+        self.assertLess(out["requested_db"], 0)
+        self.assertAlmostEqual(out["after"]["value"], -30, delta=.01)
+        self.assertEqual(out["reason"], "unqualified allowance")
+        self.assertIs(out["qualified"], False)
+        self.assertEqual((self.root/"source").read_bytes(), raw)
+
+    def projection(self, raw, target, limit, reason):
+        before, expected = candidate(raw, target)
+        (self.root/"source").write_bytes(raw)
+        # No readable candidate exists for an unavailable or positive gain.
+        (self.root/"oracle").write_bytes(expected or b"")
+        fields = self.invoke("target", len(raw)//4, target, limit, "observe")
+        self.assertEqual(fields.keys(), {"target_lkfs", "limit_fs", "before", "after", "requested_db",
+                                        "error_lu", "sample_peak", "estimated_peak", "verified",
+                                        "qualified", "reason"})
+        self.assertEqual((fields["reason"], fields["target_lkfs"], fields["limit_fs"]),
+                         (reason, target, limit))
+        self.assertIs(fields["qualified"], False)
+        self.assertEqual((self.root/"source").read_bytes(), raw)
+        self.assertEqual((self.root/"oracle").read_bytes(), expected or b"")
+
+        def reading(name, value):
+            row = fields[name]
+            self.assertEqual((row["absolute"], row["used"]), value[:2])
+            if value[-1] is None:
+                self.assertIsNone(row["value"])
+                self.assertTrue(row["reason"])
+            else:
+                self.assertAlmostEqual(row["value"], value[-1], delta=LIMIT)
+
+        reading("before", before)
+        if before[-1] is None:
+            self.assertIsNone(fields["requested_db"])
+        else:
+            self.assertAlmostEqual(fields["requested_db"], target-before[-1], delta=LIMIT)
+        if expected is None:
+            self.assertEqual(fields["verified"], 0)
+            for key in ("after", "error_lu", "sample_peak", "estimated_peak"):
+                self.assertIsNone(fields[key])
+            return fields
+        after = reference(expected)["integrated"]
+        reading("after", after)
+        self.assertEqual(fields["verified"], len(raw)//4)
+        if after[-1] is None:
+            self.assertIsNone(fields["error_lu"])
+        else:
+            self.assertAlmostEqual(fields["error_lu"], after[-1]-target, delta=LIMIT)
+        sample, peak = final_peaks(expected)
+        self.assertEqual(fields["sample_peak"], sample)
+        self.assertAlmostEqual(fields["estimated_peak"], peak, delta=1e-11)
+        return fields
+
+    def test_unavailable_targets(self):
+        for raw, target, reason in ((bytes(19199*4), -30, "too short"),
+                                    (bytes(19200*4), -30, "silence"),
+                                    (signal((4, 1, 1)), -30, "below gate"),
+                                    (signal((4, 0, 512)), -12, "gain increase"),
+                                    (signal((4, 8192, 0)), -90, "no final reading")):
+            self.projection(raw, target, 1, reason)
+
+    def test_gate_membership_changes(self):
+        raw = signal((5, 16384, 0), (12, 8192, 0))
+        out = self.projection(raw, -68, 1, "unqualified allowance")
+        self.assertLess(out["after"]["used"], out["before"]["used"])
+        self.assertGreater(out["error_lu"], 1)
+
+    def test_unmeasured_last_frames(self):
+        # One complete block plus two samples outside the integration grid.
+        raw = signal((4, 8192, 0)) + struct.pack("<hhhh", 0, 16384, 0, 16384)
+        _, expected = candidate(raw, -25)
+        sample, peak = final_peaks(expected)
+        self.assertGreater(peak, sample)
+        self.projection(raw, -25, (peak+sample)/2, "reconstructed overshoot")
+        self.projection(raw, -25, sample/2, "integer overshoot")
+
+    def test_target_binding_and_refusal(self):
+        raw = signal((4, 8192, 128))
+        _, expected = candidate(raw, -23)
+        (self.root/"source").write_bytes(raw)
+        oracle = self.root/"oracle"
+        args = ["target", "19200", "-23", "1", "observe"]
+        for data in (expected[:-1], expected+b"x", expected[:-2]+bytes([expected[-2]^1, expected[-1]])):
+            oracle.write_bytes(data)
+            self.invoke(*args, rejected=True)
+        oracle.write_bytes(expected)
+        for index, change in ((1, "019200"), (2, "NaN"), (2, "-121"), (2, "1"),
+                              (3, "inf"), (3, "0"), (3, "2"), (4, "apply"), (4, "protect")):
+            self.invoke(*args[:index], change, *args[index+1:], rejected=True)
+        self.invoke(*args, "again", rejected=True)
+        for fault in ("interrupt", "calculation"):
+            env = dict(LD_PRELOAD=str(ROOT/"build/analysis_io.so"), ANALYSIS_FAULT=fault)
+            r = subprocess.run([self.binary, *args], cwd=self.root, env=env,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (1, b"", b""))
+        self.assertEqual(oracle.read_bytes(), expected)
+        self.assertEqual((self.root/"source").read_bytes(), raw)
 
     def test_low_bit_and_meter_clock(self):
         worst = 0.

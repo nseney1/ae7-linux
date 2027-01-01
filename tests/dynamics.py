@@ -30,6 +30,33 @@ def check_ceiling(words, ceiling, measured):
     raise ValueError("unqualified allowance")
 
 
+def component(values, index):
+    """Complex one-sided coefficient over a complete generated period."""
+    step = math.tau*index/len(values)
+    real = math.fsum(x*math.cos(step*i) for i, x in enumerate(values))
+    imag = math.fsum(x*math.sin(step*i) for i, x in enumerate(values))
+    return 2*complex(real, -imag)/len(values)
+
+
+def probe(factor, bins=(79,)):
+    """Sample the analytic periodic stimulus directly. No interpolation."""
+    n = 240*factor
+    return [(.8*math.fsum(math.cos(math.tau*k*j/n) for k in bins)/len(bins), 0.)
+            for j in range(n)]
+
+
+def instantaneous(sample):
+    # Closed form for T=-20, W=6, ratio=4 and instantaneous smoothing.
+    if sample == 0:
+        return 0.
+    x = abs(sample)/.1
+    if x <= 10**(-3/20):
+        return sample
+    if x >= 10**(3/20):
+        return math.copysign(.1*x**.25, sample)
+    return sample*10**(-((20*math.log10(x)+3)**2)/320)
+
+
 class Dynamics(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -115,6 +142,72 @@ class Dynamics(unittest.TestCase):
                 self.assertAlmostEqual(actual, dry*10**(gain/20), delta=1e-12)
         self.assertLess(worst, 1e-10)
         print(f"Q09, {len(rows)} frames, maximum gain difference {worst:.6g} dB")
+
+    def test_alias_probe(self):
+        # Over exactly 5 ms at 48 kHz, the 15.8 kHz tone's third harmonic
+        # folds onto bin 3. Compare ideal periodic baseband coefficients,
+        # retaining the failed base-rate control and its original threshold.
+        targets = {}
+        for factor in (64, 128):
+            ref = [instantaneous(x) for x, _ in probe(factor)]
+            targets[factor] = [component(ref, k) for k in (3, 79)]
+        for a, b in zip(targets[64], targets[128], strict=True):
+            self.assertLess(abs(a-b), 1e-8)
+        for factor in (1, 2, 4, 8):
+            samples = probe(factor)
+            self.assertLess(abs(component([x for x, _ in samples], 3)), 1e-12)
+            out = self.trial(samples)
+            for row, (x, _) in zip(out, samples, strict=True):
+                self.assertAlmostEqual(row[1], instantaneous(x), delta=1e-12)
+                self.assertEqual(row[2], 0)
+            values = [r[1] for r in out]
+            amplitude, fundamental = (component(values, k) for k in (3, 79))
+            self.assertLess(abs(fundamental-targets[128][1]), 1e-6)
+            if factor == 1:
+                self.assertGreater(abs(amplitude), .04)
+            else:
+                self.assertLess(abs(amplitude), 1e-5)
+                self.assertLess(abs(amplitude-targets[128][0]), 1e-5)
+            print(f"Q09 grid {factor}x, 600 Hz {abs(amplitude):.12g}, 15800 Hz {abs(fundamental):.12g}")
+        print("Q09 finer grids at 600 Hz", *(abs(t[0]) for t in targets.values()))
+
+    def test_harmonics_and_intermodulation(self):
+        samples = probe(1, (19, 29))
+        dry = [x for x, _ in samples]
+        wet = [row[1] for row in self.trial(samples)]
+        independent = [instantaneous(x) for x in dry]
+        for k in (9, 39, 57, 87, 67, 77):
+            self.assertLess(abs(component(dry, k)), 1e-12)
+            product = component(wet, k)
+            self.assertGreater(abs(product), .001)
+            self.assertLess(abs(product-component(independent, k)), 1e-12)
+            print(f"Q09 {k*200} Hz product {abs(product):.9g}")
+
+    def test_linked_modulation(self):
+        # FL bass affects FR through the common gain. Evaluate one
+        # full 50 Hz period after the first cycle, including its state.
+        samples = [(.8*math.sin(math.tau*i/960), .01*math.cos(math.tau*i/48)) for i in range(1920)]
+        settings = ("compress", -20, 4, 6, .001, .01, 0)
+        rows = self.trial(samples, settings)
+        quiet = self.trial([(0., r) for _, r in samples], settings)
+        self.assertEqual([r[2] for r in quiet], [r for _, r in samples])
+        gain = 0.
+        expected = []
+        for (l, r), row in zip(samples, rows, strict=True):
+            p = max(abs(l), abs(r))
+            target = 20*math.log10(instantaneous(p)/p) if p else 0.
+            gain += -math.expm1(-1/(48 if target < gain else 480))*(target-gain)
+            expected.append(r*10**(gain/20))
+            self.assertAlmostEqual(row[1]*r, row[2]*l, delta=1e-15)
+            self.assertAlmostEqual(row[2], expected[-1], delta=1e-12)
+        control = [row[2] for row in quiet[960:]]
+        output = [row[2] for row in rows[960:]]
+        for k in (18, 22):
+            self.assertLess(abs(component(control, k)), 1e-12)
+            sideband = component(output, k)
+            self.assertGreater(abs(sideband), 1e-7)
+            self.assertLess(abs(sideband-component(expected[960:], k)), 1e-12)
+            print(f"Q09 {k*50} Hz linked sideband {abs(sideband):.9g}")
 
     def test_inclusive_lookahead(self):
         samples = [(0., i/1024) for i in range(257)] + [(-1., 0.)]*2

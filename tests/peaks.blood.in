@@ -38,11 +38,12 @@ struct Reconstruction {
     right: Vec<f64> = []
 }
 
-priv fn reconstruct(source: Program, factor: u64) -> Reconstruction {
+priv fn reconstruct(source: Program, factor: u64, cancel: i32) -> Reconstruction needs { Interrupt } fails { Error } {
     let taps = reconstruction(factor)
     let out = Reconstruction { factor, delay: 16 * factor }
     let history = Vec.filled<f64>(66, 0.0)
     for n in 0..(source.frames + 32) {
+        if n % 1024 == 0 { check_cancel(cancel)? }
         let head = n % 33
         for side in 0..2 {
             let sample = 2 * n + side
@@ -93,7 +94,9 @@ priv fn peak_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { E
     let p = analysis_source(args, token.fd)?
     if p.frames > 8193 { fail Error { message: "fixture range" } }
     let factor: u64 = match args[3] { "44100" => 8, "96000" => 2, _ => 4 }
-    std.json.encode(reconstruct(p, factor))
+    let peaks = reconstruct(p, factor, token.fd)?
+    check_cancel(token.fd)?
+    std.json.encode(peaks)
 }
 
 pub fn main() -> u8 {

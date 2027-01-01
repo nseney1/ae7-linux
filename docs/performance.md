@@ -32,6 +32,10 @@ The source experiment in `docs/specs/audio-quality/chain.md` compared dry and pr
 
 A 2027-01-01 UTC test checked 540 pairs of synthetic maximum detectors against exact stereo answers. For ten descending seconds of 96 kHz audio and 480 frames of lookahead, median CPU was 294.470 ms scanning each window and 43.169 ms with a three-block method. Their highest peak RSS was 17660 and 17664 KiB respectively. A separate block scan took less median CPU but on one dense one-second trial reached 191.645 ms elapsed against a control maximum of 104.406 ms. See `docs/specs/audio-quality/lookahead.md` for every control, tail, work count and memory bound. The measurements include process and file overhead. No live deadline or limiter is qualified.
 
+## Two-pass comparison
+
+On 2027-01-01 UTC, a first reading of ten seconds of generated stereo S16 at 48 kHz took 7.630 ms median CPU. Reading, attenuating, comparing every rounded word to a separate reference, measuring again and checking reconstructed peaks took 80.961 ms. The highest peak RSS rose from 4556 to 8296 KiB. Elapsed p95 rose from 8.128 to 84.943 ms in 30 pairs. The comparison includes an additional file read. See `docs/specs/audio-quality/targets.md` for the shorter and refused requests and the separate nonlinear sampling tests. The CLI has no normalization command.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

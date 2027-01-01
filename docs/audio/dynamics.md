@@ -49,6 +49,8 @@ Static normalization applies a common gain. Relative dynamics are preserved whil
 
 **Worked example for analysis only.** An excerpt measures −30 LUFS with a peak of −2 dBTP. Trying to reach −23 LUFS would request +7 dB. The projected true peak is +5 dBTP. Stop and report the conflict. A lower target, an explicit smaller gain and deliberate limiting are different user decisions. Do not apply a boost or silently enable another processor. Re-measure the delivered result because gating, coding and nonlinear stages can change it.
 
+A [two-pass test](../performance.md#two-pass-comparison) in the source tree used a deliberately low numerical target to exercise the gate. Five of fourteen blocks remained above the thresholds after rounding. A request for −68 LKFS gave −65.476 LKFS. Two final frames beyond the last complete loudness block in another test exceeded a proposed reconstructed peak limit. Check the entire result even when the integrated reading covers only complete windows. These are generated signals and experimental measurements.
+
 ## Compression
 
 A downward compressor reduces gain above a threshold. In an ideal hard-knee steady state with threshold −18 dBFS and ratio 4 to 1, a signal at −6 dBFS is 12 dB above threshold. The expected output before makeup gain is −15 dBFS, a reduction of 9 dB. A real detector takes time to respond.
@@ -58,6 +60,8 @@ A downward compressor reduces gain above a threshold. In an ideal hard-knee stea
 * Multiband processing adds crossover and recombination behavior. Measure the summed response, phase and latency with all bands neutral before changing one band.
 
 [Giannoulis, Massberg and Reiss](https://aes.org/publications/elibrary-page/?id=16354) compare compressor designs. The driver’s Smart Volume labels do not identify any particular detector or transfer curve. Evaluate a card setting with stepped levels and bursts before drawing that conclusion.
+
+On 2027-01-01 UTC a synthetic test applied one changing multiplier to both channels. A 50 Hz signal on the left caused 900 and 1100 Hz sidebands around a quieter 1000 Hz tone on the right. Both channels received the same gain at each instant. That still changed the quieter signal. A separate test of an instantaneous curve produced a 600 Hz component from a 15800 Hz tone sampled at 48 kHz. Evaluating the analytic stimulus more densely reduced that component by different amounts. Neither test evaluates a listener or an AE-7 processor.
 
 ## Lookahead
 

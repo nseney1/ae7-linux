@@ -228,6 +228,7 @@ priv fn meter_segment(input: Program, source_rate: u64, cancel: i32, high: bool)
 }
 
 priv fn segment(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() > 0 && args[0] == "target" { return target_trial(args)? }
     if args.len() == 3 && args[0] == "grid" {
         let rate = std.num.parse_u64(args[1]) ?? 0
         let frames = std.num.parse_u64(args[2]) ?? 0

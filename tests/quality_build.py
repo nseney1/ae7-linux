@@ -25,8 +25,12 @@ def build(root, name):
     if name == "dynamics":
         body = (ROOT / "tests/lookahead.blood.in").read_text() + body
     if name == "loudness":
-        # Include the same bounded stereo converter, without its test CLI.
-        body = prefix("resample", "priv fn conversion(") + body
+        # A second reading follows rounding, without any export interface.
+        body = (prefix("resample", "priv fn conversion(")
+                + prefix("peaks", "priv fn peak_trial(")
+                + prefix("dynamics", "priv fn static_change(")
+                + (ROOT / "tests/quantize.blood.in").read_text()
+                + (ROOT / "tests/target.blood.in").read_text() + body)
     if name == "export":
         # Share the typed plan and the byte-preserving integer renderer.
         body = prefix("render", "priv fn extent(") + body

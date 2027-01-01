@@ -34,6 +34,8 @@ The [bounded worker trial](batches.md) checks guard positions and owner and proc
 
 The first [heap report](allocations.md) accepted a different target with matching counters. Require the executable path, build mode and size as well as a known-output replay, consistent site totals and direct subprocess checks. One automatic profiler invocation launched the target five times. Its elapsed time cannot stand in for a single analysis. Resident-memory observation also had a measurable cost.
 
+A plausible allocation saving had no measurable peak heap benefit. The [single-buffer test](reuse.md) now checks the actual allocation site before timing. A substitution had previously passed with correct totals. The trial kept the final short block and every tested refusal yet increased median paired CPU for both targets. Retain the original implementation.
+
 The [snapshot trial](snapshot.md) compared the same consumer on success and failure. Lower median CPU for a valid preview was consistent with a higher maximum peak RSS on the first invalid word. Keep both negative controls and the failed duplex tail check.
 
 Copying whole validated blocks delayed work on untouched pages but increased the cost of successful reads. The [follow-up](snapshot.md#copying-validated-blocks) included one frame either side of each boundary, an invalid final word and interruptions. Preserve the failed p95 check on the first invalid word even though memory stayed within the limit.

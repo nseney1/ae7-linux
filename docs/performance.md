@@ -119,6 +119,12 @@ On 2027-01-01 UTC a separate `BLOOD_JOBS=2 python3 -B tests/analysis_memory.py -
 
 See `docs/specs/audio-quality/allocations.md` for the per-site reconciliation and both 780-pair timing comparisons. The 960000-frame S24 case added 24.7215 ms median paired CPU over validation with identical process observation. Adding the resident-memory observer to the same analyzer changed CPU or elapsed p95 beyond the comparison limits in 21 of 26 cases. Host load varied as well. Keep the observer matched in each pair and the repeated profiler launches outside timings.
 
+### Reusing the input buffer
+
+A 2027-01-01 UTC trial based on `d6473e0` kept one temporary block through the file. The largest 96 kHz case fell from 245 to 11 tracked allocations, saving 7,649,104 cumulative bytes on wide files. All 12 heap comparisons had unchanged live peaks. The trial preserved the checked bytes, carrier refusals and cancellation behavior. It still missed at least one cost limit on 11 of 26 workloads. Median paired CPU rose 0.8655 ms on the signed 24-bit preview and 0.8150 ms on full-length 24-bit analysis. Keep the existing reader.
+
+Run `BLOOD_JOBS=2 python3 -B tests/reader_cost.py --reuse --runs 30` and repeat with `--refusals` on the same device-free host. See `docs/specs/audio-quality/reuse.md` for all 780 measured pairs and the site-substitution failure. This screen failed before a larger adoption trial.
+
 In a separate comparison against `b43fba2a` all 30 pairs per simulated case matched. Median paired CPU changes were +0.024 ms for status, +0.0165 ms with levels and +1.0275 ms for the 24-bit preview. Preview CPU was lower in only one pair. Elapsed p95 changed from 2.7439 to 2.6088 ms, 2.2747 to 2.4477 ms and 11.6089 to 14.9056 ms respectively. An earlier analyzer build `2a64f894` also had a preview regression (+0.4385 ms paired CPU and a p95 change from 10.057 to 12.0877 ms). Shared load and executable differences limit attribution. No hardware access, calibration or end-to-end latency measurement occurred.
 
 ## Earlier fixture comparisons

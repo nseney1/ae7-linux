@@ -49,6 +49,26 @@ def candidate(root, variant):
                 for n in ((bytes.len() / 32) * 8)..(bytes.len() / 4) {
                     """ + new
     changes = [(old, new)]
+    if variant == "reuse":
+        # Keep one owned chunk in the trial. Borrow only its current
+        # filled bytes, even for the last single-frame read.
+        loop = "let offset: u64 = 0\n        while offset < frames"
+        read = "let bytes = std.sys.Fs.read_exact_at(file, offset * stride, count * stride)?"
+        changes = [(loop, "let chunk = std.bytes.Bytes.new()\n        " + loop),
+                   (read, """let start = offset * stride
+            let amount = count * stride
+            if amount > std.sys.MAX_FILE_LEN || start > std.sys.MAX_FILE_LEN - amount {
+                fail std.sys.io(.Invalid, "")
+            }
+            chunk.clear()
+            while chunk.len() < amount {
+                let prior_len = chunk.len()
+                let left = amount - prior_len
+                let got = std.sys.Fs.read_at(file, start + prior_len, left, mut chunk)?
+                if got > left || chunk.len() != prior_len + got { fail std.sys.io(.Invalid, "") }
+                if got == 0 { fail std.sys.io(.UnexpectedEof, "") }
+            }
+            let bytes = chunk.view_of()""")]
     if variant == "defer24":
         # Both raw preambles have a high byte outside {0x00, 0xff}.
         # A failed sign check still needs the original scan of this whole
@@ -255,6 +275,80 @@ def exercise(root, binaries, *, signed=False):
     return results
 
 
+def reuse_checks(programs):
+    """Check guard behavior and retained heap on the actual disposable build."""
+    from analysis_memory import profile
+
+    cat = shutil.which("cat")
+    if not cat:
+        raise ValueError("missing profile replay")
+    faults = {
+        "short": "", "eintr": "", "eof": "cannot read PCM source: Unexpected end of file",
+        "close": "cannot read PCM source: Input/output error", "path": "PCM source changed while reading",
+        "io": "cannot read PCM source: Input/output error", "swap": "PCM source changed while reading",
+        "size": "PCM source changed while reading", "interrupt": "canceled by signal 2",
+        "calculation": "canceled by signal 2", "emit": "", "full": "output failed",
+    }
+    io_checks, samples = {}, []
+    with tempfile.TemporaryDirectory() as tmp, open("/dev/full", "wb") as full:
+        root = Path(tmp)
+        path = root/"source"
+        for fmt, bits in (("S16_LE", 16), ("S24_IN32_LE", 24), ("S32_LE", 32)):
+            io_checks[fmt] = 0
+            low = -(1 << (bits-1))
+            pair = struct.Struct("<hh" if bits == 16 else "<ii").pack
+            for n in (1, 4096, 4097, 960000):
+                raw = pair(low, -low-1)*(n-1)+pair(1, -1)
+                path.write_bytes(raw)
+                args = ["analyze", "pcm", "source", "96000", fmt, str(n)]
+                row = dict(frames=n, bits=bits)
+                expected = None
+                for side, binary in programs.items():
+                    result = subprocess.run([binary, *args], cwd=root, env={}, capture_output=True,
+                                            stdin=subprocess.DEVNULL, timeout=10)
+                    if result.returncode or result.stderr or path.read_bytes() != raw:
+                        raise ValueError("reader changed input or failed")
+                    if expected is None:
+                        expected = result.stdout
+                        if json.loads(expected)["frames"] != n:
+                            raise ValueError("incomplete reader output")
+                        (root/"answer").write_bytes(expected)
+                        replay = profile(root, cat, ["answer"])
+                        if replay == profile(root, cat, ["answer", "answer"]):
+                            raise ValueError("indistinguishable replay")
+                    elif result.stdout != expected:
+                        raise ValueError("reader output changed")
+                    check, row[side] = profile(root, binary, args, allocations=True)
+                    if (check != replay or path.read_bytes() != raw or (root/"answer").read_bytes() != expected
+                            or {p.name for p in root.iterdir()} != {"source", "answer"}):
+                        raise ValueError("changed reader profile")
+                    stats = row[side]
+                    sites = stats["sites"]
+                    buffers = (n+4095)//4096 if side == "control" else 1
+                    if (sites["buffers"]["count"] != buffers or sites["snapshot"]["count"] != 1
+                            or sites["energy"]["count"] or stats["buffer_copies"]
+                            or stats["live_count"] or stats["live_bytes"]
+                            or any(v != row["control"]["sites"][k] for k, v in sites.items() if k != "buffers")):
+                        raise ValueError("unexpected allocation sites")
+                samples.append(row)
+                if n != 4097:
+                    continue
+                for fault, message in faults.items():
+                    env = {} if fault == "full" else dict(LD_PRELOAD=str(BUILD/"analysis_io.so"), ANALYSIS_FAULT=fault)
+                    stdout = full if fault == "full" else subprocess.PIPE
+                    code = -signal.SIGINT if fault == "emit" else int(bool(message))
+                    want = (code, b"" if code else expected, f"ae7: {message}\n".encode() if message else b"")
+                    for binary in programs.values():
+                        r = subprocess.run([binary, *args], cwd=root, env=env, stdout=stdout,
+                                           stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=10)
+                        if ((r.returncode, r.stdout or b"", r.stderr) != want or path.read_bytes() != raw
+                                or (root/"answer").read_bytes() != expected
+                                or {p.name for p in root.iterdir()} != {"source", "answer"}):
+                            raise ValueError("changed reader I/O behavior")
+                    io_checks[fmt] += 1
+    return dict(heap=samples, io_checks=io_checks)
+
+
 def analysis_pair(root, programs, case, runs):
     if case == "prefix":
         raw = bytes.fromhex("72f81f00f8724e00") * 480000
@@ -331,6 +425,7 @@ def main():
                               ("chunk", "compare a chunk-local peak accumulator"),
                               ("bulk", "compare appending a validated block of wide samples"),
                               ("defer24", "use the signed 24-bit range before a conditional carrier scan"),
+                              ("reuse", "keep one byte buffer across positional reads"),
                               ("stages", "time validation and snapshot construction")):
         variant.add_argument("--"+mode, action="store_const", const=mode, dest="mode", help=description)
     parser.add_argument("--refusals", action="store_true", help="time early and late input failures only")
@@ -349,9 +444,14 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         programs = dict(control=BUILD / "ae7", trial=candidate(root, options.mode))
-        info = exercise(root, programs, signed=options.mode == "defer24")
-        if options.mode in ("bulk", "defer24"):
+        info = exercise(root, programs, signed=options.mode in ("defer24", "reuse"))
+        if options.mode in ("bulk", "defer24", "reuse"):
             info.update(wide_tails(programs))
+        if options.mode == "reuse" and not options.refusals:
+            try:
+                info.update(reuse_checks(programs))
+            except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError):
+                parser.exit(1, "reader allocation comparison failed\n")
         info["variant"] = options.mode
         info.update(sha256={k: sha(v) for k, v in programs.items()},
                     fixture_sha256=sha(BUILD / "pcm.so"), started=time.strftime("%FT%TZ", time.gmtime()),

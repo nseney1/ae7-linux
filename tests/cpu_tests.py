@@ -44,16 +44,25 @@ class CpuAudit(unittest.TestCase):
     def test_chunk_comparison(self):
         self.compare_reader("chunk")
 
+    def test_bulk_comparison(self):
+        self.compare_reader("bulk")
+
     def test_failed_read_costs(self):
+        self.failed_reads("indexed")
+
+    def test_bulk_refusals(self):
+        self.failed_reads("bulk")
+
+    def failed_reads(self, mode):
         if os.path.lexists("/dev/snd") or not os.geteuid():
             self.skipTest("requires an ordinary account without /dev/snd")
-        command = [sys.executable, "-B", "tests/reader_cost.py", "--runs", "4", "--indexed", "--refusals"]
+        command = [sys.executable, "-B", "tests/reader_cost.py", "--runs", "4", "--"+mode, "--refusals"]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=240)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(str(Path.home()).encode(), result.stdout)
         self.assertNotIn(b"/tmp/", result.stdout)
         data = json.loads(result.stdout)
-        self.assertEqual(data["variant"], "indexed")
+        self.assertEqual(data["variant"], mode)
         self.assertEqual(data["sha256"]["control"], hashlib.sha256(CLI.read_bytes()).hexdigest())
         self.assertNotEqual(data["sha256"]["trial"], data["sha256"]["control"])
         reasons = {"size": "PCM source size must be 7680000 bytes",
@@ -118,6 +127,10 @@ class CpuAudit(unittest.TestCase):
         self.assertEqual(control, hashlib.sha256(CLI.read_bytes()).hexdigest())
         self.assertNotEqual(control, trial)
         self.assertEqual(report["variant"], mode)
+        if mode == "bulk":
+            self.assertEqual(report["wide_frames"],
+                             [1, 2, 3, 31, 32, 33, 4095, 4096, 4097, 8191, 8192, 8193, 16387])
+            self.assertEqual(report["wide_checks"], 26)
         self.assertEqual(report["preview_peaks"], 12)
         self.assertEqual(report["exact_markers"], 36)
         # Both byte orders on all lanes and one scalar word after a vector.

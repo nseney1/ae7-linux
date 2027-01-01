@@ -63,6 +63,20 @@ def candidate(root, variant):
                    ("program.peak = std.num.max(program.peak, magnitude(value))",
                     "highest = std.num.max(highest, magnitude(value))"),
                    (finish, "                if !checking { program.peak = highest }\n" + finish)]
+    if variant == "bulk":
+        # Stage at most one wide block. Do not touch pages for unvalidated
+        # later blocks. The final block is the only one that may shrink.
+        begin = "let offset: u64 = 0\n        while offset < frames"
+        end = "            }\n            offset = offset + count"
+        changes = [(begin, """let scratch = if narrow || checking { Vec.new<i32>() }
+                      else { Vec.filled<i32>(std.num.min(8192, frames * 2), 0) }
+        """ + begin),
+                   ("program.wide.push(value.to_i32())", "scratch[i] = value.to_i32()"),
+                   (end, """                if !checking {
+                    scratch.truncate(count * 2)
+                    program.wide.append_copy(scratch)
+                }
+""" + end)]
     for old, new in changes:
         if code.count(old) != 1:
             raise ValueError("review reader before comparison")
@@ -98,6 +112,37 @@ def preview_peaks(binaries):
     finally:
         devices.doCleanups()
     return checked
+
+
+def wide_tails(binaries):
+    """Compare every accepted byte for full and short blocks before timing."""
+    sizes = [1, 2, 3, 31, 32, 33, 4095, 4096, 4097, 8191, 8192, 8193, 16387]
+    checked = 0
+    fixture = Fixture()
+    fixture.setUp()
+    try:
+        fixture.card(9)
+        path = fixture.root / "source"
+        for bits, fmt in ((24, "S24_IN32_LE"), (32, "S32_LE")):
+            low = -(1 << (bits-1))
+            shift = 32-bits
+            for frames in sizes:
+                pairs = [(low+i, -low-1-7*i) for i in range(frames)]
+                raw = b"".join(struct.pack("<ii", a, b) for a, b in pairs)
+                expected = b"".join(struct.pack("<ii", a << shift, b << shift) for a, b in pairs)
+                path.write_bytes(raw)
+                for label, program in binaries.items():
+                    fixture.binary = str(program)
+                    target = fixture.root / f"{label}-{bits}-{frames}"
+                    fixture.cli("pcm", "play", path, "96000", fmt, str(frames), "--apply",
+                                pcm=True, writable=True, case="program", samples=target)
+                    if (target.read_bytes() != expected or path.read_bytes() != raw or
+                            fixture.operations != ["ro 9", "rw 9"]):
+                        raise ValueError("wide snapshot differs")
+                checked += 1
+    finally:
+        fixture.doCleanups()
+    return dict(wide_frames=sizes, wide_checks=checked)
 
 
 def exercise(root, binaries):
@@ -236,6 +281,7 @@ def main():
     for mode, description in (("lanes", "compare an eight-lane check instead"),
                               ("indexed", "compare prefilled wide sample storage"),
                               ("chunk", "compare a chunk-local peak accumulator"),
+                              ("bulk", "compare appending a validated block of wide samples"),
                               ("stages", "time validation and snapshot construction")):
         variant.add_argument("--"+mode, action="store_const", const=mode, dest="mode", help=description)
     parser.add_argument("--refusals", action="store_true", help="time early and late input failures only")
@@ -255,6 +301,8 @@ def main():
         root = Path(tmp)
         programs = dict(control=BUILD / "ae7", trial=candidate(root, options.mode))
         info = exercise(root, programs)
+        if options.mode == "bulk":
+            info.update(wide_tails(programs))
         info["variant"] = options.mode
         info.update(sha256={k: sha(v) for k, v in programs.items()},
                     fixture_sha256=sha(BUILD / "pcm.so"), started=time.strftime("%FT%TZ", time.gmtime()),

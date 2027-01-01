@@ -26,6 +26,8 @@ The [bounded worker trial](batches.md) checks guard positions and owner and proc
 
 The [snapshot trial](snapshot.md) compared the same consumer on success and failure. Lower median CPU for a valid preview was consistent with a higher maximum peak RSS on the first invalid word. Keep both negative controls and the failed duplex tail check.
 
+Copying whole validated blocks delayed work on untouched pages but increased the cost of successful reads. The [follow-up](snapshot.md#copying-validated-blocks) included one frame either side of each boundary, an invalid final word and interruptions. Preserve the failed p95 check on the first invalid word even though memory stayed within the limit.
+
 A peak and a semantic comparison both missed changes in the [dry review cases](dry-review.md). Require the exact binding. The new checks run before simulated transfer and preserve primary and cleanup failures. Time waiting on the filesystem after negotiation remains unbounded. A stale response was initially accepted and the first challenge reached redirected output. The linked experiment now uses one temporary controlling terminal, rejects earlier responses and checks expiry across preparation, transfer and drain. This does not qualify human use.
 
 ## Carry forward the native reviews

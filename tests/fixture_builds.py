@@ -11,7 +11,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-TRIALS = ("receiver", "period", "bound", "fresh", "guarded")
+TRIALS = ("receiver", "period", "bound", "fresh", "guarded", "retries")
 
 
 def namespace():
@@ -47,14 +47,14 @@ def namespace():
 
 def worker(trial):
     """Runs exclusively inside a new private filesystem and network namespace."""
-    from authority_build import bound, fresh, guarded
+    from authority_build import bound, fresh, guarded, interruptible
     from build_receiver import build_in
     from period import candidate
 
     if not os.geteuid() or os.path.lexists("/dev/snd") or Path.cwd() != Path("/project"):
         raise RuntimeError("requires an isolated ordinary account")
     changes = dict(receiver={}, period={"audio": candidate}, bound={"audio": bound},
-                   fresh={"audio": fresh}, guarded={"audio": guarded})
+                   fresh={"audio": fresh}, guarded={"audio": guarded}, retries=interruptible)
     root = Path("/work/fixture")
     root.mkdir()
     target = Path("/work/linked")

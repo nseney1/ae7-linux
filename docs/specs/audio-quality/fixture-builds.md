@@ -2,6 +2,8 @@
 
 ## Question
 
+The original series below covered five executables. The current command also builds a [sixth for partial reads](retries.md#fixed-paths-and-the-sixth-build). The new series includes all five historical hashes, 1320 measured pairs and three elapsed intervals above the nominal period. Keep those results separate from this earlier run.
+
 **2027-01-01 UTC, Q15–Q17.** The [transfer experiment](duplex.md) and [consent checks](dry-review.md) use a disposable build with two simulated sound interfaces and a simulated receiver. The [builder](../../../tests/build_receiver.py) compiles from a fresh directory with debugging symbols. Different temporary directory names have affected both diagnostic strings and debug data. This complicates identifying the tested executable after a rebuild even when the sources match. Check whether the complete file can be reproduced across unrelated temporary roots while retaining symbols and the same simulated boundaries.
 
 The previous [comparison](evidence.md#work-after-the-first-merge) identified changes to a debug name offset as well as paths and build ID. A further rebuild on `d6473e0` produced `5243987b9d7de966d4bab644cfa8a1d1014eb8b3e1ab0d4df5d32490d6c542b6`. Compared with the saved `62283712` executable, the differing sections were the build ID, read-only data, debug lines and debug strings. The last three had 16, 16 and eight differing bytes. In a diagnostic comparison replacing only the temporary root in memory eliminated all of those differences. The intermediate `3c6d6148` file also had 28 differences in the debug information section. Preserve all three files. Neither comparison is byte equality. The development CLI, desktop executable and three shared fixtures still matched their saved copies.

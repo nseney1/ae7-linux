@@ -145,6 +145,8 @@ The later [repeat on matched executables](fixture-builds.md#generated-file-compa
 
 ### Observed read boundaries
 
+The follow-up [partial read trial](retries.md) starts with the chunk guard here as its control. It checks each new system call after a short return or interruption in the configured source or plan. Preserve the chunk-only failure and both sets of timing results. No guard can bound time already spent inside a call.
+
 **2027-01-01 UTC.** Before injection the [linked test](../../../tests/authority.py) completed successfully where expiry was expected. With the [OS boundary](../../../tests/recheck_io.c) in place the previous fixture stopped without transferring any samples. On the 8193-frame signed 24-bit case, after the first 32768-byte read it still read another 32768 bytes, the last eight bytes and the 222-byte plan. The source loop tested SIGINT alone between chunks. The permission and mixer checks bracketed the whole recheck.
 
 The [temporary reader](../../../tests/authority_build.py) now checks the permission and both stream guards before each 4096-frame chunk and before the plan. It preserves the production comparison of bytes, signed range, identity, size, close and final metadata. Both arms use the same synthetic challenges. No production code or user permission changed.

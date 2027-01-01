@@ -8,7 +8,7 @@ import tempfile
 import time
 
 from authority import Authority
-from authority_build import bound, fresh, guarded
+from authority_build import bound, fresh, guarded, interruptible
 from build_receiver import build
 from period import candidate
 from quality_cost import TimedInvoke, build_messages, compare, sha, verify_stream
@@ -80,6 +80,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fresh", action="store_true", help="compare two bound builds with the same terminal setup")
     mode.add_argument("--guarded", action="store_true", help="check the permit during configured rereads")
+    mode.add_argument("--retries", action="store_true", help="compare chunk checks with checks before file retries")
     args = parser.parse_args()
     runs = args.runs
     if not 2 <= runs <= 100 or runs % 2:
@@ -92,19 +93,28 @@ def main():
             control, trial = (bound, fresh) if args.fresh else (candidate, bound)
             if args.guarded:
                 control, trial = fresh, guarded
+            if args.retries:
+                control, trial = guarded, interruptible
             build(programs["control"], overlay=control)
             build(programs["trial"], overlay=trial)
         p = DryCosts()
         try:
             p.setUp()
-            p.matched_terminal = args.fresh or args.guarded
-            p.guarded = args.guarded
+            p.guarded = args.guarded or args.retries
+            p.matched_terminal = args.fresh or p.guarded
             report = dict(binary={k: sha(v) for k, v in programs.items()}, kernel=platform.release(), fresh=args.fresh,
                           machine=platform.machine(), cpus=len(os.sched_getaffinity(0)),
                           start=time.time(), load=os.getloadavg())
-            if args.guarded:
+            if p.guarded:
                 report["guarded"] = True
+            if args.retries:
+                report["retries"] = True
             report.update(rows=p.comparisons(programs, runs), end=time.time(), end_load=os.getloadavg())
+            if args.retries:
+                p.assertEqual(report["binary"], {k: sha(v) for k, v in programs.items()})
+                for row in report["rows"]:
+                    for pair in row["warmup"]+row["observations"]:
+                        p.assertEqual(pair["control"]["polls"], pair["trial"]["polls"])
         finally:
             p.doCleanups()
     print(json.dumps(report, allow_nan=False))

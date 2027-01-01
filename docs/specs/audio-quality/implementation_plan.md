@@ -68,7 +68,8 @@ A passing fixture changes only its own evidence class. Opening a stream, a liste
 10. **Q15–Q17.** [Repeat the linked receiver builds](fixture-builds.md) under two independent roots. Retain debug data and all earlier differences. Require byte equality within each pair before repeating the duplex, binding, consent and expiry measurements.
 11. **Q13 and Q15.** Compare [seeks and missing packets](seek.md) with uninterrupted output from each decoder. Retain S32 precision failures. Separate lost pages from declared empty frames, score errors inside and outside gaps and pair process costs at the same positions.
 12. **Q01–Q02.** Recheck [isolated reads and output](analysis-grid.md#isolated-reads-and-output-failure) on the full grid including signal masks, late malformed data and redirected output. Test missing cancellation checks and output before close in trace replay.
-13. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
+13. **Q15 and Q16.** Test a [short return or interruption](retries.md) within one file chunk or plan. Require permission before every retry in a linked trial. Bound interruptions, retain cleanup errors and compare ordinary successful and failing transfers against the chunk guard. Repeat on independent, byte-matched fixture builds.
+14. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
 
 ## Decisions still open
 

@@ -56,11 +56,14 @@ def observe(programs, runs):
         dry = DryCosts()
         try:
             dry.setUp()
-            dry.matched_terminal = name in ("fresh", "guarded")
-            dry.guarded = name == "guarded"
+            dry.matched_terminal = name in ("fresh", "guarded", "retries")
+            dry.guarded = name in ("guarded", "retries")
             bins = dict(control=programs[previous], trial=programs[name])
             rows = dry.comparisons(bins, runs)
             for row in rows:
+                if name == "retries":
+                    for pair in row["warmup"]+row["observations"]:
+                        dry.assertEqual(pair["control"]["polls"], pair["trial"]["polls"])
                 dry.prepare(row["bits"], row["frames"], row["rate"])
                 accepted = dry.expected if row["accepted"] else b""
                 row["accepted_sha256"] = hashlib.sha256(accepted).hexdigest()

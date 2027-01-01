@@ -97,6 +97,12 @@ else:
             self.assertEqual(r.returncode, 2)
             self.assertIn(b"not allowed with argument --case", r.stderr)
             self.assertFalse((Path(tmp)/"called").exists())
+            r = subprocess.run([*cmd, "--case", "retries"], env=env, cwd=tmp, timeout=15,
+                               capture_output=True)
+            self.assertEqual((r.returncode, r.stderr), (0, b""))
+            expected = b".debug_info .debug_line snd_ae7_receiver_channels snd_pcm_writei retries"
+            self.assertEqual(json.loads(r.stdout), {"retries": hashlib.sha256(expected).hexdigest()})
+            self.assertFalse((Path(tmp)/"measured").exists())
             r = run("--runs", "2")
             self.assertEqual((r.returncode, r.stderr), (1, b"isolated receiver verification failed\n"))
             self.assertTrue((Path(tmp)/"measured").is_file())

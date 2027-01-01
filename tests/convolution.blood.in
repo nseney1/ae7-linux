@@ -1,0 +1,235 @@
+// Generated dry input and independent exact integer answers. Only the
+// bounded comparison leaves this temporary test program.
+@derive(std.Json)
+struct FirChannel {
+    slot: str
+    bound: f64
+    peak: f64 = 0.0
+    first: f64
+    last: f64
+    energy: f64 = 0.0
+    tail_energy: f64 = 0.0
+    max_error: f64 = 0.0
+    max_imag: f64 = 0.0
+}
+
+@derive(std.Json)
+struct FirReport {
+    method: str
+    qualified: bool = false
+    rate_hz: u64
+    frames: u64
+    taps: u64
+    divisor: u64 = 1
+    delay: u64
+    tail: u64
+    block: u64
+    size: u64 = 0
+    blocks: u64 = 0
+    verified: u64 = 0
+    channels: Vec<FirChannel> = []
+}
+
+priv fn fir_request(args: [str]) -> FirReport fails { Error } {
+    if args.len() != 5 || (args[0] != "direct" && args[0] != "validate" && args[0] != "ola") {
+        fail Error { message: "invalid convolution" }
+    }
+    let rate = std.num.parse_u64(args[1]) ?? 0
+    let n = std.num.parse_u64(args[2]) ?? 0
+    let m = std.num.parse_u64(args[3]) ?? 0
+    let block = std.num.parse_u64(args[4]) ?? 0
+    if (rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000) ||
+       n == 0 || n > 10*rate || m == 0 || m > 2049 || m%2 == 0 ||
+       block < 8 || block > 2048 || (block & (block-1)) != 0 || 2*n*m > 984960000 ||
+       "$rate" != args[1] || "$n" != args[2] || "$m" != args[3] || "$block" != args[4] {
+        fail Error { message: "invalid dimensions" }
+    }
+    let report = FirReport { method: args[0].clone(), rate_hz: rate, frames: n, taps: m,
+                             delay: m/2, tail: m-1, block }
+    while report.divisor < m { report.divisor = 2*report.divisor }
+    if report.method == "ola" {
+        report.size = block
+        while report.size < block+m-1 { report.size = 2*report.size }
+        report.blocks = (n+block-1)/block
+    }
+    report
+}
+
+priv fn fir_coefficients(m: u64, divisor: u64) -> Vec<f64> {
+    let h = Vec.with_capacity<f64>(m)
+    for j in 0..m {
+        let distance = if j < m/2 { m/2-j } else { j-m/2 }
+        let value = 1.0/divisor.to_f64()
+        while distance > 0 {
+            if distance%2 != 0 { value = -value }
+            distance = distance/2
+        }
+        h.push(value)
+    }
+    h
+}
+
+// Sum in increasing tap order. Every term and partial sum is dyadic
+// with numerator bounded by 32768*2049, exactly representable in f64.
+priv fn direct_fir(x: [f64], h: [f64], fd: i32) -> Vec<f64> needs { Interrupt } fails { Error } {
+    let count = x.len()+h.len()-1
+    let y = Vec.with_capacity<f64>(count)
+    for i in 0..count {
+        if i%128 == 0 { check_cancel(fd)? }
+        let first = if i < x.len() { 0u64 } else { i-x.len()+1 }
+        let end = std.num.min(i+1, h.len())
+        let sum = 0.0
+        for j in first..end { sum = sum + h[j]*x[i-j] }
+        y.push(sum)
+    }
+    y
+}
+
+// One unpartitioned response per invocation. The inverse uses the
+// conjugate of the same negative-exponent table and division by K.
+struct FirTransform {
+    cosine: Vec<f64> = []
+    sine: Vec<f64> = []
+    inverse: Vec<f64> = []
+    real: Vec<f64> = []
+    imag: Vec<f64> = []
+}
+
+priv fn fir_transform(h: [f64], size: u64) -> FirTransform {
+    let t = FirTransform {
+        cosine: Vec.with_capacity<f64>(size), sine: Vec.with_capacity<f64>(size),
+        inverse: Vec.with_capacity<f64>(size), real: Vec.filled<f64>(size, 0.0),
+        imag: Vec.filled<f64>(size, 0.0)
+    }
+    for i in 0..size {
+        let angle = std.f64.TAU*i.to_f64()/size.to_f64()
+        let s = angle.sin()
+        t.cosine.push(angle.cos())
+        t.sine.push(-s)
+        t.inverse.push(s)
+    }
+    for j in 0..h.len() { t.real[j] = h[j] }
+    radix2(mut t.real, mut t.imag, t.cosine, t.sine)
+    t
+}
+
+struct FirBlockResult {
+    output: Vec<f64>
+    max_imag: f64 = 0.0
+}
+
+priv fn add_blocks(x: [f64], m: u64, block: u64, t: FirTransform, fd: i32)
+    -> FirBlockResult needs { Interrupt } fails { Error } {
+    let size = t.cosine.len()
+    let scale = size.to_f64()
+    let re = Vec.filled<f64>(size, 0.0)
+    let im = Vec.filled<f64>(size, 0.0)
+    let result = FirBlockResult { output: Vec.filled<f64>(x.len()+m-1, 0.0) }
+    let start: u64 = 0
+    while start < x.len() {
+        check_cancel(fd)?
+        let count = std.num.min(block, x.len()-start)
+        for j in 0..count { re[j] = x[start+j] }
+        for j in count..size { re[j] = 0.0 }
+        for j in 0..size { im[j] = 0.0 }
+        radix2(mut re, mut im, t.cosine, t.sine)
+        for k in 0..size {
+            let a = re[k]*t.real[k]-im[k]*t.imag[k]
+            let b = re[k]*t.imag[k]+im[k]*t.real[k]
+            re[k] = a
+            im[k] = b
+        }
+        radix2(mut re, mut im, t.cosine, t.inverse)
+        for j in 0..size {
+            let v = re[j]/scale
+            let residual = (im[j]/scale).abs()
+            if !v.is_finite() || !residual.is_finite() || residual > 1e-11 {
+                fail Error { message: "invalid inverse" }
+            }
+            result.max_imag = std.num.max(result.max_imag, residual)
+            if j < count+m-1 {
+                result.output[start+j] = result.output[start+j]+v
+            } else if v.abs() > 1e-11 { fail Error { message: "nonzero padding" } }
+        }
+        start = start+count
+    }
+    result
+}
+
+priv fn verify_fir(y: [f64], body: Program, tail: Program, side: u64, scale: f64,
+                   bound: f64, tolerance: f64, fd: i32) -> FirChannel needs { Interrupt } fails { Error } {
+    if y.len() != body.frames+tail.frames { fail Error { message: "wrong extent" } }
+    let result = FirChannel { slot: if side == 0 { "FL" } else { "FR" }, bound,
+                              first: y[0], last: y[y.len()-1] }
+    for i in 0..y.len() {
+        if i%4096 == 0 { check_cancel(fd)? }
+        let word = if i < body.frames { body.wide[2*i+side] }
+                   else { tail.wide[2*(i-body.frames)+side] }
+        let error = (y[i]-word.to_f64()/scale).abs()
+        if !y[i].is_finite() || error > tolerance || y[i].abs() > bound+tolerance {
+            fail Error { message: "convolution mismatch" }
+        }
+        result.max_error = std.num.max(result.max_error, error)
+        result.peak = std.num.max(result.peak, y[i].abs())
+        let power = y[i]*y[i]
+        result.energy = result.energy + power
+        if i >= body.frames { result.tail_energy = result.tail_energy + power }
+    }
+    result
+}
+
+priv fn fir_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    let report = fir_request(args)?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let fd = token.fd
+    let request = ["analyze", "pcm", "source", args[1].clone(), "S16_LE", args[2].clone()]
+    let source = analysis_source(request, fd)?
+    request[2] = "oracle"
+    request[4] = "S32_LE"
+    let body = analysis_source(request, fd)?
+    let tail = Program {}
+    if report.tail > 0 {
+        request[2] = "tail"
+        request[5] = "${report.tail}"
+        tail = analysis_source(request, fd)?
+    }
+    if report.method != "validate" {
+        let h = fir_coefficients(report.taps, report.divisor)
+        let transform = FirTransform {}
+        if report.method == "ola" { transform = fir_transform(h, report.size) }
+        let scale = 32768.0*report.divisor.to_f64()
+        let x = Vec.filled<f64>(report.frames, 0.0)
+        for side in 0..2u64 {
+            let peak = 0.0
+            for i in 0..report.frames {
+                if i%4096 == 0 { check_cancel(fd)? }
+                x[i] = source.narrow[2*i+side].to_f64()/32768.0
+                peak = std.num.max(peak, x[i].abs())
+            }
+            let bound = peak*report.taps.to_f64()/report.divisor.to_f64()
+            if report.method == "direct" {
+                let y = direct_fir(x, h, fd)?
+                report.channels.push(verify_fir(y, body, tail, side, scale, bound, 0.0, fd)?)
+            } else {
+                let response = add_blocks(x, report.taps, report.block, transform, fd)?
+                let channel = verify_fir(response.output, body, tail, side, scale, bound, 1e-11, fd)?
+                channel.max_imag = response.max_imag
+                report.channels.push(channel)
+            }
+        }
+        report.verified = report.frames + report.tail
+    }
+    let line = std.json.encode(report)
+    if line.len() >= 4096 { fail Error { message: "trial summary too large" } }
+    check_cancel(fd)?
+    line
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let .Ok(line) = try fir_trial(std.os.args()) else { return 1 }
+        let .Ok(_) = try std.sys.Stdio.write_out_no_sigpipe("$line\n") else { return 1 }
+        0
+    }
+}

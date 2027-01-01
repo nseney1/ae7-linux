@@ -36,6 +36,12 @@ The [spectrum experiment](audio/signal.md#reading-a-spectrum) compared one selec
 
 These are whole-process observations on one shared host using a periodic impulse train and a periodic Hann window. Reproduce in a device-free checkout with `python3 -B tests/spectrum_cost.py --runs 30`, then repeat with `--radix2`. Neither method is installed. No spectrum export, real-time guarantee or headphone response follows.
 
+## Full convolution
+
+Two test-only comparisons on 2027-01-01 UTC used the same generated files and a complete integer reference, with 330 measured pairs each. At 24579 frames, overlap-add used more median paired CPU than direct sums with 65 taps and less with 129. At 513 taps median CPU was 24.3535 / 5.5870 ms for direct / overlap-add, elapsed p95 was 25.6111 / 6.8660 ms and maximum memory was 3288 / 3344 KiB. The 2049-tap trial added 224 KiB. At 960000 frames with 65 taps it added 26.1535 ms median paired CPU. Only four of 11 cases met all three comparison criteria.
+
+Keep the entire [filter tail](audio/signal.md#filters) when checking a numerical reference. Block fill, filter delay and whole-process elapsed time describe different quantities. Reproduce these measurements in a device-free checkout with `python3 -B tests/convolution_cost.py --runs 30` and then add `--ola`. The results are for one shared host. No installed filter, automatic selection or real-time latency claim.
+
 ## Private dry output
 
 On 2027-01-01 UTC, a test-only executable prepared a generated stereo pattern and, in the delivery trial, rechecked it and saved a new private file after a one-off pseudo-terminal exchange. In 30 alternating pairs at 96 kHz for ten seconds of S32 the delivery cost 6.954 ms more CPU at the median than preview. Maximum delivery elapsed was 1438.419 ms including synchronization. A second run using refusal at the same prompt as the control found 16976 KiB peak memory through review, excluding the subsequent file write. These Linux results depend on storage, load and process setup. The source note at `docs/specs/audio-quality/private-delivery.md` preserves both runs, the launcher's memory overhead and the observed failures.

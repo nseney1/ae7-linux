@@ -12,6 +12,8 @@ The [ten-second ideal-sinc comparison](ideal.md) produced a 12.145832 dB differe
 
 The [file spectrum comparison](file-spectrum.md) based on `7e9afea` first rejected a signed file on the named generator. The serial implementation passed 72 comparisons. With radix-2 the 144 checks and a ten-second run passed. Of 660 measured pairs, 330 compared direct and radix-2 transforms. All but the one-window workload met the local criteria in that comparison. Detailed bins and tone estimates remain outside file analysis.
 
+The [full-convolution trial](convolution.md) first rejected both longer requests. The two disposable methods now agree with the integer reference through the last sample for a ten-second input and 512-frame tail. A direct comparison on `7e9afea` justified trying a transform. Among the 11 matched workloads on `e03ba82`, only four met all the local cost criteria. No automatic selection or processed output follows.
+
 The first five commits through `a0bd9a4f811d13388c345455ebdb90f2bdc6bbd2` reached `dev` as `b2645097ba73c879409cd93da4cc5b3a53e2140e` in [pull request 1](https://github.com/nseney1/ae7-linux/pull/1). Their tree IDs matched. On 2027-01-01 UTC, work on `feature/offline-reconstruction` started there with seven generated inputs copied byte-for-byte to `build/pre-reconstruction-e114114f-b598-4aab-b78e-6e6b374b1eb4/` using non-source suffixes. The [continuous reconstruction follow-up](band-model.md) and [duplex service measurements](duplex.md) report their own first failures, controls and machine limits. These checks leave the public schema and live behavior intact. Earlier evidence below retains its original identities.
 
 ### Follow-up verification

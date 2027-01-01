@@ -144,6 +144,8 @@ For FIRs, `max(abs(x)) × sum(abs(h))` bounds output magnitude. A cascade needs 
 
 Begin convolution with a direct scalar implementation. Compare overlap-save or partitioned convolution only for a measured crossover in total work. For an M-tap FIR require a transform length at least `block + M − 1` for a single unpartitioned block convolution. Test hop indexing, normalization, leading overlap, final partial blocks and the full `N + M − 1` linear output. Verify latency and late tails for each partition. Retain coefficient provenance and raw input. No FFT library is authorized by this design.
 
+The [finite comparison](convolution.md) uses original symmetric dyadic taps with an exact integer oracle. Multiply the K-point transform of each zero-padded block by the same filter transform. Use the opposite exponent and divide by K on inversion. For a block of L actual inputs, add only its first L+M−1 outputs at the original offset. Test the imaginary residual and unused padding. A response longer than the block may overlap more than one later block. Count block fill and group delay separately.
+
 ## Dynamics and normalization
 
 Fixed attenuation, programme normalization, a compressor and a peak ceiling have separate controls. Start with an offline two-pass gain change. With a declared target and available integrated value, compute their difference in LU, constrain by allowed gain and post-chain peak margin, and measure the resulting output. If gates change, the target may not be reached. Show the achieved value. Silence, insufficient duration or an unmeasured ceiling precludes automatic normalization. Never apply playback metadata twice.

@@ -57,6 +57,8 @@ See [Lipshitz, Wannamaker and Vanderkooy](https://aes.org/publications/elibrary-
 
 For 44.1 to 48 kHz the exact rational ratio is 160/147. A polyphase converter computes the required phases of a low-pass filter without computing every intermediate zero-stuffed output. Specify passband ripple, stopband attenuation, latency, alignment, boundary padding and final frame count. Streaming converters must retain filter history and fractional phase across short blocks. Compare whole input with partitions ending one sample before and after phase boundaries.
 
+A few measured frequencies can miss a narrow peak between them. In a [generated filter comparison](../performance.md#checking-the-converter-response), adding one such peak changed the worst stopband level to about −82.83 dB. The previous spot checks still gave about −140.82 dB. The new comparison bounds the gaps between grid points subject to explicit numerical assumptions. This says nothing about the response of a physical output. File analysis leaves the supplied rate unchanged.
+
 [SciPy’s resampling documentation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.resample_poly.html) illustrates an offline centered filter with boundary assumptions. A live causal implementation must account for its delay. Verify the first transient, the last tail, DC level, narrow tones near the passband edge and rejected out-of-band components. If a source clock drifts relative to an independent sink, a fixed ratio alone cannot maintain buffer occupancy indefinitely. A drift controller needs bounded changes and explicit qualification.
 
 ## Reading a spectrum

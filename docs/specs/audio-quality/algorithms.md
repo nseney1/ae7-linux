@@ -126,6 +126,8 @@ Use zero outside each array. Filter coefficients must already include interpolat
 
 On 2027-01-01 UTC a Python check compared the indexing formula to explicit zero insertion and convolution for all ordered pairs of the four proposed rates and lengths 1, 2, 17, 33 and 192. All 4439 output positions in 80 cases matched with integer test taps. A separate direct DFT check on odd and even Hann windows, both with and without padding, reproduced weighted time power within `2e−16` absolute in six cases. These arithmetic checks establish conventions. They give no filter quality or native execution result.
 
+The [separate whole-band test](response.md) checks the actual phase-normalized finite coefficients without assuming perfect mirror symmetry. Bound distance to unity or zero on a slightly enlarged frequency grid, then extend across the band with the eight-point interpolation remainder and an explicit binary64 allowance. Keep phase gain, edge behavior and time-domain image tests independent. A narrow perturbed filter violates the stopband criterion even when every earlier sampled point passed.
+
 ## Static EQ and convolution
 
 Start with a unity path, fixed attenuation and **one** static peaking section. Admit shelves, cascades and long FIRs only after separately measured cases. Define frequency in Hz, gain in dB, the cookbook Q convention, bandwidth where applicable and exact transfer direction. Require finite parameters, positive Q, center strictly between DC and Nyquist and a rate-specific tested domain. Start with cuts only. A boost or net loudness increase needs distinct policy and approval.

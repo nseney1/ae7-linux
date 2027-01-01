@@ -1,0 +1,178 @@
+// Whole-band estimates for generated finite filters only. Share the realized
+// converter coefficients without ever opening a PCM file or retaining a trace.
+@derive(std.Json)
+struct BandGrid {
+    size: u64
+    pass_last: u64
+    stop_first: u64
+    pass_bin: u64 = 0
+    stop_bin: u64 = 0
+    pass_error: f64 = 0.0
+    stop: f64 = 0.0
+    pass_extended: f64 = 0.0
+    stop_extended: f64 = 0.0
+    remainder: f64 = 0.0
+    pass_bound: f64 = 0.0
+    stop_bound: f64 = 0.0
+    within_limits: bool = false
+}
+
+@derive(std.Json)
+struct FilterResponse {
+    method: str = "bounded-fir-v1"
+    qualified: bool = false
+    spike: bool
+    input_hz: u64
+    output_hz: u64
+    p: u64
+    q: u64
+    delay: u64
+    taps: u64
+    norm: f64 = 0.0
+    phase: u64 = 0
+    phase_error: f64 = 0.0
+    grid: Option<BandGrid> = .None
+}
+
+// Rotations on [0, pi]. Keep a fixed operation bound and a separate
+// error allowance. The transform needs only the first half of the circle.
+priv fn response_grid(h: [f64], p: u64, w: u64, phase_error: f64, fd: i32)
+    -> BandGrid needs { Interrupt } fails { Error } {
+    let d = h.len()/2
+    let n: u64 = 1
+    while n < 16*d { n = 2*n }
+    if n > 1048576 { fail Error { message: "grid limit" } }
+    let real = Vec.filled<f64>(n, 0.0)
+    let imag = Vec.filled<f64>(n, 0.0)
+    let c = Vec.with_capacity<f64>(n/2)
+    let s = Vec.with_capacity<f64>(n/2)
+    for j in 0..h.len() {
+        real[(n+j-d)%n] = h[j]/p.to_f64()
+    }
+    for k in 0..(n/2) {
+        if k%4096 == 0 { check_cancel(fd)? }
+        let x = std.f64.TAU*k.to_f64()/n.to_f64()
+        let factor = -x*x
+        let u = 1.0
+        let v = x
+        let cosine = u
+        let sine = v
+        for j in 1..17 {
+            let t = (2*j).to_f64()
+            u = u*factor/(t*(t-1.0))
+            v = v*factor/(t*(t+1.0))
+            cosine = cosine+u
+            sine = sine+v
+        }
+        c.push(cosine)
+        s.push(-sine)
+    }
+    check_cancel(fd)?
+    radix2(mut real, mut imag, c, s)
+    check_cancel(fd)?
+    let out = BandGrid { size: n, pass_last: (9*n)/(20*w), stop_first: (n+2*w-1)/(2*w) }
+    out.stop_bin = out.stop_first
+    for k in 0..(n/2+1) {
+        if k%4096 == 0 { check_cancel(fd)? }
+        if !real[k].is_finite() || !imag[k].is_finite() { fail Error { message: "invalid grid" } }
+        // Include the extra interpolation nodes past both edges. At
+        // DC and Nyquist the conjugate half has the same distances.
+        if k <= out.pass_last+4 {
+            let diff = (real[k]-1.0).abs()+imag[k].abs()
+            out.pass_extended = std.num.max(diff, out.pass_extended)
+            if k <= out.pass_last && diff > out.pass_error {
+                out.pass_error = diff
+                out.pass_bin = k
+            }
+        }
+        if k+3 >= n/(2*w) {
+            let level = real[k].abs()+imag[k].abs()
+            out.stop_extended = std.num.max(level, out.stop_extended)
+            if k >= out.stop_first && level > out.stop {
+                out.stop = level
+                out.stop_bin = k
+            }
+        }
+    }
+    // Eight centered nodes. Weight sum < 11, nodal product < 44,
+    // normalized tap norm < 4 and pi < 22/7. See response.md.
+    let z = (44*d).to_f64()/(7*n).to_f64()
+    let z4 = z*z*z*z
+    out.remainder = 4.0*44.0*z4*z4/40320.0
+    out.pass_bound = 11.0*(out.pass_extended+1e-8)+out.remainder+1e-12
+    out.stop_bound = 11.0*(out.stop_extended+1e-8)+out.remainder+1e-12
+    out.within_limits = out.pass_bound <= 0.00057 && out.stop_bound <= 0.00001 &&
+                        phase_error+1e-10 <= 0.00114
+    out
+}
+
+priv fn check_response(args: [str]) -> str needs { Interrupt } fails { Error } {
+    if (args.len() != 3 && args.len() != 4) || (args[0] != "grid" && args[0] != "setup") {
+        fail Error { message: "invalid response request" }
+    }
+    let fi = fixture_rate(args[1])?
+    let fo = fixture_rate(args[2])?
+    let spike = args.len() == 4
+    if fi == fo || (spike && (args[0] != "grid" || fi != 96000 || fo != 48000 || args[3] != "spike")) {
+        fail Error { message: "invalid rate pair" }
+    }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    check_cancel(token.fd)?
+    let a = fi
+    let b = fo
+    while b != 0 {
+        let r = a%b
+        a = b
+        b = r
+    }
+    let p = fo/a
+    let q = fi/a
+    let w = std.num.max(p, q)
+    let d = 160*w
+    let h = sinc_table(p, w, d)
+    let report = FilterResponse { spike, input_hz: fi, output_hz: fo, p, q, delay: d, taps: h.len() }
+    let sums = Vec.filled<f64>(p, 0.0)
+    for j in 0..h.len() {
+        if j%4096 == 0 { check_cancel(token.fd)? }
+        if spike {
+            // Negative control only, far from the sparse test points.
+            let x = (j.to_f64()-d.to_f64())*std.f64.TAU/2.0
+            let c = (x/(2.0*d.to_f64())).cos()
+            let c3 = c*c*c
+            h[j] = h[j]+1e-6*(x*0.625).cos()*c3*c3*c3*c3
+        }
+        sums[j%p] = sums[j%p]+h[j]
+        report.norm = report.norm+h[j].abs()/p.to_f64()
+    }
+    if !report.norm.is_finite() || report.norm > 3.99 { fail Error { message: "unbounded taps" } }
+    for j in 0..p {
+        let error = (sums[j]-1.0).abs()
+        if error > report.phase_error {
+            report.phase_error = error
+            report.phase = j
+        }
+    }
+    if args[0] == "grid" {
+        report.grid = .Some(response_grid(h, p, w, report.phase_error, token.fd)?)
+    }
+    let summary = std.json.encode(report)
+    check_cancel(token.fd)?
+    summary
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        try {
+            let line = check_response(std.os.args())?
+            std.sys.Stdio.write_out_no_sigpipe("$line\n")?
+            0
+        } catch {
+            Error { message } => {
+                std.sys.Stdio.eprintln(message)
+                1
+            },
+            std.sys.IoError { .. } => 1
+        }
+    }
+}

@@ -30,6 +30,12 @@ On 2027-01-01 UTC, two external codec processes operating on 48001 generated ste
 
 On 2027-01-01 UTC, 390 paired offline measurements covered conversion, loudness and spectrum experiments. For ten seconds of 96 kHz stereo S32, the meter that first converted to 48 kHz used 727.232 ms median CPU and 17628 KiB maximum peak RSS. Filtering on the original clock used 907.290 ms and 10144 KiB. The median within-pair CPU increase was 169.835 ms. Elapsed p95 went from 918.645 to 1299.977 ms. A shorter 88.2 kHz comparison gave a median change of −1.456 ms. The methods also [differ near the band edge](audio/dynamics.md#loudness). See `docs/specs/audio-quality/meter-comparison.md` in the source tree for the signals, unfavorable results and all 13 controls. No active audio path uses these meters.
 
+## Checking the converter response
+
+On 2027-01-01 UTC a test based on `af897f1` checked 12 unequal rate pairs across the four input rates. With the stated arithmetic assumptions the generated filter ripple was bounded below 0.000025015 dB and stopband level below −116.8174 dB. A deliberate narrow peak violated the limit between earlier spot checks. These are prototype filter limits. Keep transient, phase, crop and rendered alias tests separate.
+
+The 360 measured pairs compared generating coefficients and checking phase sums with that same work plus a dense grid and interpolation bounds. The largest median paired CPU increase was 114.1315 ms at 96000 → 44100 Hz. The highest resident peak was 27,888 KiB. See `docs/specs/audio-quality/response.md` and use `BLOOD_JOBS=2 python3 -B tests/response_cost.py --runs 30` in a device-free checkout. This is the cost of an offline check. The analyzer performs no conversion.
+
 ## Signed file bands
 
 The [spectrum experiment](audio/signal.md#reading-a-spectrum) compared one selected band in generated stereo files, first with validation and then using both transforms in the same binary. In 660 pairs on 2027-01-01 UTC, the ten-second 96000 Hz case used 327.0470 / 42.4035 ms median CPU for direct summation / radix-2. Elapsed p95 was 332.7194 / 43.3943 ms with a maximum 10128 KiB in both arms. At 4096 points and 49159 frames the second method added 32 KiB but saved 238.5455 ms paired median CPU. The minimum one-window run did not establish a saving. Keep direct summation as a reference.

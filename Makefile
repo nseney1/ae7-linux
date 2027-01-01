@@ -54,6 +54,7 @@ test-quality: build/ae7 build/sound.so build/analysis_io.so build/pcm.so
 	python3 -B tests/file_spectrum.py
 	python3 -B tests/render.py
 	python3 -B tests/resample.py
+	python3 -B tests/response.py
 	python3 -B tests/loudness.py
 	python3 -B tests/filter.py
 	python3 -B tests/convolution.py

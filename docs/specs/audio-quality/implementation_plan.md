@@ -64,7 +64,8 @@ A passing fixture changes only its own evidence class. Opening a stream, a liste
 6. **Q16, linked only.** Measure [early expiry during source recheck](dry-review.md#expiry-while-rechecking-files). Preserve every file and stream guard. Count work after an injected expiry and measure the cost of any added checks. The duration of a blocked filesystem call remains unknown.
 7. **Q15.** Separately [account for tracked heap activity](allocations.md). Reconcile sites, reject a substituted profiler target and measure both the analyzer and the observer against matched controls before considering reuse.
 8. **Q15.** Compare [one retained buffer](reuse.md) to the original per-chunk allocations. Require the original short read, partial tail, error, cancellation and carrier behavior. Reconcile the allocation site before timing. Keep the predeclared target and regression limits.
-9. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
+9. **Q07 and Q15.** Add a [conditional whole-band estimate](response.md) for the actual converter taps. Exercise a narrow negative control first. Measure setup and phase costs separately from the added grid and keep all existing time-domain tests.
+10. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
 
 ## Decisions still open
 

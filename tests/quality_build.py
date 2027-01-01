@@ -22,7 +22,9 @@ def build(root, name, *, stderr=None):
     if not entry:
         raise ValueError("review the program entry point")
     body = (ROOT / f"tests/{name}.blood.in").read_text()
-    if name in ("file_spectrum", "convolution"):
+    if name == "response":
+        body = prefix("resample", "// analysis_source validates") + body
+    if name in ("file_spectrum", "convolution", "response"):
         body = (ROOT / "tests/radix2.blood.in").read_text() + body
     if name == "stages":
         from reader_build import reader

@@ -10,6 +10,8 @@ The [continuous reference](peak-budget.md) exposed a larger miss than the origin
 
 The [full-length check](ideal.md#independent-full-length-maximum) adds a constructive maximum and exposes a 12.145832 dB discrepancy on one ten-second sequence. Check the actual binary weights and multiplier table, both slot scales and the complete output including extrema beyond the file. The finite result agrees with direct convolution of the chosen taps. The models disagree, so a small calculation error cannot select a protective allowance.
 
+A finite frequency list can miss a stopband peak even with accurate direct sums. A [narrow test perturbation](response.md) at 1.25 times the smaller Nyquist escaped that list. The conditional bound and an independent direct sum now reject the changed filter. The bound depends on actual arithmetic and finite taps. Any change to either needs another check.
+
 A missing last hop and a zero Hann weight can each hide a real sample. The [signed-file trial](file-spectrum.md) reports coverage and the zero-weight case separately. It checks adjacent cells to both endpoints and compares against time energy and a full transform. The minimum one-window workload remains an uncertain CPU comparison. Never infer tone amplitude, equipment response or spectrum-retention authority from one integral.
 
 Discarding the last partial block or keeping only one block of overlap loses real output. The [convolution test](convolution.md) includes M greater than B, one-count changes in both channels and a complete ten-second body with a separate tail. The CPU crossover in this experiment does not justify a universal length rule. At 2049 taps even a large CPU saving came with a peak memory regression.

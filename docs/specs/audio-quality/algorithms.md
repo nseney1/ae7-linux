@@ -105,6 +105,8 @@ For an isolated tone coherent over the unpadded L samples at an exact grid point
 
 A direct calculation with `L = K = 9` and a periodic Hann gives unit amplitude at bin 2 for both a unit sine and a unit cosine. At bin 4 the same formula gives 1.5 for the sine and 0.5 for the cosine. Mark that tone amplitude unresolved. The one-sided power accounting still applies. Include a padded bin that is incoherent over L and a window with zero sum as rejection tests.
 
+For the [signed-file comparison](file-spectrum.md), a bin represents a cell extending halfway to each neighboring bin. Clip cells at DC and F/2 and retain all the power of an endpoint in its clipped cell. Take the exact integer overlap in units of 1/(2K) Hz before dividing by cell width. Adjacent intervals must recover the total even when a shared edge passes through a cell. Report an ignored tail and separate zero weight from silent covered input. Compare the direct and radix-2 results in linear units.
+
 ## Rate conversion
 
 Treat rate conversion as an explicit finite transform. Model an input of N frames covering the half-open interval `[0,N/Fi)` at input rate Fi. Reduce `Fo/Fi` to coprime integers `P/Q`. The duration-aligned result contains `ceil(N × P / Q)` frames. Compute that count using checked integer arithmetic. For example, 17 input frames from 44100 to 48000 Hz yield 19 output frames. The reverse rate pair yields 16 for a fresh 17-frame input. Conversion from 96000 to 48000 Hz yields 9. An equal rate is an exact byte bypass. Do not estimate count from a rounded duration or expect consecutive outward crops to invert one another.

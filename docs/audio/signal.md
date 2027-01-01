@@ -65,6 +65,8 @@ For a selected channel, specify the sample rate, window, transform length, spaci
 
 The project's synthetic experiment averages **linear power** across complete Hann windows. Integrating a one-sided power density over the bins gives window-weighted power. DC and the Nyquist bin of an even transform each occur only once. For a band edge partway through a bin, the experiment counts the fraction of the bin's interval inside the band. Splitting a bin this way cannot locate a tone within it.
 
+A zero reading needs context. The periodic Hann gives the first sample zero weight. A lone impulse there can leave zero weighted power in a non-silent channel. A final partial hop can also contain nonzero samples. The generated file experiment reports both the unused tail length and whether the covered signal vanished at the window zeros. It returns one selected band and the total in squared full-scale units. It saves no detailed spectrum.
+
 Estimating the amplitude of an isolated tone requires a separate check. In a nine-sample periodic Hann window the highest positive bin can give different apparent amplitudes for a unit sine and cosine. The negative-frequency image overlaps it. The experiment withholds that result. A spectrum of a digital file also cannot measure the response of a headphone. The installed [analyzer](../commands.md#offline-analysis) reports per-channel sample statistics.
 
 ## Filters

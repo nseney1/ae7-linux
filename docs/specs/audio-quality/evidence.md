@@ -10,6 +10,8 @@ The [complete stereo grid](analysis-grid.md) independently compared 26 files and
 
 The [ten-second ideal-sinc comparison](ideal.md) produced a 12.145832 dB difference from the finite estimate at 96 kHz. At every rate both ideal intervals enclosed the independent maximum for the generated mirror. The first windowed result missed the short reference, the checker initially lacked exact binary coefficients and the finite meter initially refused 441000 frames. Extending its disposable summary left the public analyzer unchanged.
 
+The [file spectrum comparison](file-spectrum.md) based on `7e9afea` first rejected a signed file on the named generator. The serial implementation passed 72 comparisons. With radix-2 the 144 checks and a ten-second run passed. Of 660 measured pairs, 330 compared direct and radix-2 transforms. All but the one-window workload met the local criteria in that comparison. Detailed bins and tone estimates remain outside file analysis.
+
 The first five commits through `a0bd9a4f811d13388c345455ebdb90f2bdc6bbd2` reached `dev` as `b2645097ba73c879409cd93da4cc5b3a53e2140e` in [pull request 1](https://github.com/nseney1/ae7-linux/pull/1). Their tree IDs matched. On 2027-01-01 UTC, work on `feature/offline-reconstruction` started there with seven generated inputs copied byte-for-byte to `build/pre-reconstruction-e114114f-b598-4aab-b78e-6e6b374b1eb4/` using non-source suffixes. The [continuous reconstruction follow-up](band-model.md) and [duplex service measurements](duplex.md) report their own first failures, controls and machine limits. These checks leave the public schema and live behavior intact. Earlier evidence below retains its original identities.
 
 ### Follow-up verification

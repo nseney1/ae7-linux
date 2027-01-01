@@ -30,6 +30,12 @@ On 2027-01-01 UTC, two external codec processes operating on 48001 generated ste
 
 On 2027-01-01 UTC, 390 paired offline measurements covered conversion, loudness and spectrum experiments. For ten seconds of 96 kHz stereo S32, the meter that first converted to 48 kHz used 727.232 ms median CPU and 17628 KiB maximum peak RSS. Filtering on the original clock used 907.290 ms and 10144 KiB. The median within-pair CPU increase was 169.835 ms. Elapsed p95 went from 918.645 to 1299.977 ms. A shorter 88.2 kHz comparison gave a median change of −1.456 ms. The methods also [differ near the band edge](audio/dynamics.md#loudness). See `docs/specs/audio-quality/meter-comparison.md` in the source tree for the signals, unfavorable results and all 13 controls. No active audio path uses these meters.
 
+## Signed file bands
+
+The [spectrum experiment](audio/signal.md#reading-a-spectrum) compared one selected band in generated stereo files, first with validation and then using both transforms in the same binary. In 660 pairs on 2027-01-01 UTC, the ten-second 96000 Hz case used 327.0470 / 42.4035 ms median CPU for direct summation / radix-2. Elapsed p95 was 332.7194 / 43.3943 ms with a maximum 10128 KiB in both arms. At 4096 points and 49159 frames the second method added 32 KiB but saved 238.5455 ms paired median CPU. The minimum one-window run did not establish a saving. Keep direct summation as a reference.
+
+These are whole-process observations on one shared host using a periodic impulse train and a periodic Hann window. Reproduce in a device-free checkout with `python3 -B tests/spectrum_cost.py --runs 30`, then repeat with `--radix2`. Neither method is installed. No spectrum export, real-time guarantee or headphone response follows.
+
 ## Private dry output
 
 On 2027-01-01 UTC, a test-only executable prepared a generated stereo pattern and, in the delivery trial, rechecked it and saved a new private file after a one-off pseudo-terminal exchange. In 30 alternating pairs at 96 kHz for ten seconds of S32 the delivery cost 6.954 ms more CPU at the median than preview. Maximum delivery elapsed was 1438.419 ms including synchronization. A second run using refusal at the same prompt as the control found 16976 KiB peak memory through review, excluding the subsequent file write. These Linux results depend on storage, load and process setup. The source note at `docs/specs/audio-quality/private-delivery.md` preserves both runs, the launcher's memory overhead and the observed failures.

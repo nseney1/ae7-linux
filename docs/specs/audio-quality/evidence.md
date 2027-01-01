@@ -11,6 +11,7 @@ The first five commits through `a0bd9a4f811d13388c345455ebdb90f2bdc6bbd2` reache
 * The first staged [reconstruction](band-model.md) check failed `Package.test_package` because a guide linked to an unpackaged specification. Installed guides now refer to installed pages, with source-only paths shown separately. Both five-test package suites passed. The complete staged retry for `619faf3` passed 389 Python and three Blood tests, zero lint findings, in 246.82 seconds.
 * The [duplex check](duplex.md) for `033aa2b` passed 394 Python and three Blood tests, zero lint findings, in 288.76 seconds. Both checks used separate temporary exports of the exact staged files and covered the adapter and both archive suites. No installation was performed.
 * The [native cost study](native-cost.md) compares the accepted CLI with its predecessor and two disposable builds. The 24-bit preview regression persisted. Neither substitution met the stated criteria. No timing threshold was added to CI.
+* The [codec run](codec.md) records the external tool, metadata checks, first failure, per-rate measurements, tandem error and CPU on 2027-01-01 UTC. Four losses of precision and four deliberately dropped pages failed comparison. The project adds no decoder dependency.
 
 ## Offline analysis
 

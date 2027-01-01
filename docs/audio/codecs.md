@@ -31,6 +31,12 @@ A 2026 [preprint by Martin and Hennequin](https://arxiv.org/abs/2610.20246) illu
 
 **Compare the same source.** Encode each candidate directly from the same lossless master. Preserve the original rate and channel layout where possible and document any conversion. Account for encoder delay, trim, channel mapping and level metadata. [Ogg Opus, RFC 7845 §5](https://www.rfc-editor.org/rfc/rfc7845.html) recommends applying header Output Gain by default. A normalization adjustment must combine with that gain. Check actual decoded peaks before comparing. Re-encoding a lossy file into a lossless one preserves the available decode and its existing errors.
 
+## Local comparison
+
+In a separate test on 2027-01-01 UTC, the installed [FFmpeg codecs](https://ffmpeg.org/ffmpeg-codecs.html) were given generated stereo sweeps, each one second and one frame long. At 44100, 48000, 88200 and 96000 Hz the FLAC round trip matched every 16-bit and packed 24-bit sample. The same encoder wrote 24 valid bits for 32-bit input. The decoded files were the expected length, but their samples differed. Check the declared precision as well as the final bytes. Packed 24-bit files use three bytes per sample. The [AE7 analyzer](../commands.md#offline-analysis) instead requires four sign-extended bytes for that precision.
+
+A separate 48000 Hz Opus comparison used 20 ms packets at four target bitrates. Removing one complete [Ogg page](https://www.rfc-editor.org/rfc/rfc3533.html) shortened each decode by 960 frames. A second lossy encode increased squared error on both channels. These observations apply to the selected tools and generated files. They cannot rank listener preferences or determine a transparent bitrate. No general codec is included in AE7.
+
 ## Neural
 
 Some neural codecs replace or augment traditional coding stages with learned representations. [BSCodec at EACL 2026](https://aclanthology.org/2026.findings-eacl.245/) splits spectral regions and compresses them separately. [A 2026 token-completion preprint](https://arxiv.org/abs/2609.38502) predicts missing high-frequency content. [The optional Opus 1.6 speech bandwidth extension](https://opus-codec.org/demo/opus-1.6/) also generates high frequencies from a narrower input. A plausible estimate can sound preferable while differing from the original.

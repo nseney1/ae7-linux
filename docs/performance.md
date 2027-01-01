@@ -12,6 +12,10 @@ In the checkout, `python3 -B tests/benchmark.py --cpu --observations --runs 30` 
 
 On 2027-01-01 UTC, 840 paired runs across 28 simulated workloads matched expected behavior against the preserved pre-analysis binary. A further 100 pairs for the ten-second 24-bit preview showed a median paired CPU increase of 1.082 ms. Even comparing the current executable against itself gave a nonzero difference of −0.134 ms in another run. A scalar word comparison and a generic eight-lane trial both failed to reduce preview cost. Keep the existing reader and the unresolved regression in view. The checkout records individual settings, unfavorable results, uncertainty, accepted bytes and exact commands in `docs/specs/audio-quality/native-cost.md`.
 
+## External codec comparison
+
+On 2027-01-01 UTC, two external codec processes operating on 48001 generated stereo S16 frames at 48000 Hz took more CPU than two matched PCM copies through the same tool. The median paired increase over 30 pairs was 4.281 ms for FLAC and 9.741 to 12.789 ms across four Opus rates. Those measurements include child startup and piping. They apply only to the installed comparison tool. See the [precision limits](audio/codecs.md#local-comparison) and the source record in `docs/specs/audio-quality/codec.md`.
+
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.

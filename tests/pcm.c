@@ -41,6 +41,20 @@ static uint64_t cpu_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
+// One unpaced duplex second, bounded by 96 kHz at 32 frames plus
+// drain. Stamp positive-timeout wait entries and the first close only.
+static struct { uint64_t wall, thread, calls; } stamps[4096];
+static unsigned stamped;
+
+static void stamp(void) {
+    assert(stamped < sizeof stamps / sizeof *stamps);
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    stamps[stamped].wall = (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+    stamps[stamped].thread = cpu_ns();
+    stamps[stamped++].calls = sample_calls;
+}
+
 __attribute__((destructor)) static void emit_measurements(void) {
     if (!profile) return;
     uint64_t post = cpu_audit && last_io ? cpu_ns() - last_io : 0;
@@ -56,6 +70,9 @@ __attribute__((destructor)) static void emit_measurements(void) {
     fprintf(f, "%u %lu %lu %lu %lu %lu %lu\n", high, first_io ? first_io - configured : 0,
             last_io ? last_io - first_io : 0, sample_cpu, sample_calls, poll_calls, poll_events);
     if (cpu_audit) fprintf(f, "%lu\n", post);
+    for (unsigned i = 1; i < stamped; ++i)
+        fprintf(f, "%lu %lu %lu\n", stamps[i].wall - stamps[i-1].wall,
+                stamps[i].thread - stamps[i-1].thread, stamps[i].calls - stamps[i-1].calls);
     assert(!fclose(f));
 }
 
@@ -127,10 +144,27 @@ int clock_gettime(clockid_t id, struct timespec *time) {
 }
 
 static int simulate_wait(struct pollfd *fds, nfds_t count, uint64_t timeout, int precise) {
+    if (profile && trial && scenario("period-timed")) {
+        assert(!scripted && count == 4);
+        stamp();
+    }
     ++waits;
     assert(waits <= 200000 && timeout > 0 && timeout <= 250 * NS_PER_MS);
     if (scenario("poll-bad")) { errno = EIO; return -1; }
     if (scenario("interrupt-once") && waits == 2) { errno = EINTR; return -1; }
+    // A ready peer must not be held back by an intermittent direction.
+    // Keep both real eventfds and let the regular decoder interpret them.
+    if (trial && (scenario("period-wait-input") || scenario("period-wait-output"))) {
+        assert(count == 4);
+        int rc = syscall(SYS_poll, fds, count, 0);
+        assert(rc >= 0);
+        if (fds[2].revents && fds[3].revents && waits % 4) {
+            fds[scenario("period-wait-input") ? 3 : 2].revents = 0;
+            --rc;
+        }
+        record("turn %u %d %d\n", waits, !!fds[2].revents, !!fds[3].revents);
+        return rc;
+    }
     if (!scripted) {
         if (!precise) return syscall(SYS_poll, fds, count, (int)(timeout / NS_PER_MS));
         struct timespec delay = {.tv_nsec = (long)timeout};
@@ -253,7 +287,10 @@ int snd_pcm_open_lconf(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t direc
 }
 
 int snd_pcm_close(snd_pcm_t *pcm) {
-    if (profile && first_io && !last_io) last_io = cpu_ns();
+    if (profile && first_io && !last_io) {
+        if (stamped) stamp();
+        last_io = cpu_ns();
+    }
     struct stream *s = (struct stream *)pcm;
     if (scenario("clock-null") || scenario("clock-zero") || scenario("clock-edge-stall"))
         record("polls=%u\n", waits);
@@ -468,6 +505,8 @@ static long transfer(struct stream *s, unsigned long requested) {
     assert(s->rate == 44100 || s->rate == 48000 || s->rate == 88200 || s->rate == 96000);
     assert(requested && requested <= s->buffer);
     if (trial && !scenario("period-short") && !scenario("period-partial") && !scenario("period-empty")) {
+        if (scenario("period-paced") || scenario("period-timed"))
+            return (long)(requested > s->period ? s->period : requested);
         if (scenario("period-pending") && s->direction == SND_PCM_STREAM_CAPTURE && requested > 37)
             return 37;
         return requested;
@@ -682,8 +721,9 @@ static long observed(snd_pcm_t *pcm, unsigned long requested, long rc) {
     struct stream *s = (struct stream *)pcm;
     record("io %s %lu %ld\n", label(s->direction), requested, rc);
     if (s->direction == SND_PCM_STREAM_PLAYBACK) {
-        if (scenario("period-guard")) invalidated = 1;
-        if (scenario("period-write") || scenario("period-empty") ||
+        int late = s->frames >= s->buffer + s->period;
+        if (scenario("period-guard") || (late && scenario("period-queued-guard"))) invalidated = 1;
+        if ((late && scenario("period-queued")) || scenario("period-write") || scenario("period-empty") ||
             (scenario("period-partial") && rc > 0) ||
             (scenario("period-final") && s->frames == s->rate)) raise(SIGINT);
     } else if (scenario("period-read")) raise(SIGINT);

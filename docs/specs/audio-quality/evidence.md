@@ -2,6 +2,10 @@
 
 **2027-01-01 UTC, development tree.** The [task register](tasks.md) separates the public file analyzer, disposable research fixtures and blocked hardware and release gates. The results below use generated inputs. No device permission, media, reference recordings, new dependency, service, installation, publication or change in licensing was required.
 
+## Work after the first merge
+
+The first five commits through `a0bd9a4f811d13388c345455ebdb90f2bdc6bbd2` reached `dev` as `b2645097ba73c879409cd93da4cc5b3a53e2140e` in [pull request 1](https://github.com/nseney1/ae7-linux/pull/1). Their tree IDs matched. On 2027-01-01 UTC, work on `feature/offline-reconstruction` started there with seven generated inputs copied byte-for-byte to `build/pre-reconstruction-e114114f-b598-4aab-b78e-6e6b374b1eb4/` using non-source suffixes. The [continuous reconstruction follow-up](band-model.md) and [duplex service measurements](duplex.md) report their own first failures, controls and machine limits. These checks leave the public schema and live behavior intact. Earlier evidence below retains its original identities.
+
 ## Offline analysis
 
 The checkout was clean on `main` at `d7a00784384ef3aaf0ce1d065139ca5f225c407c`. Work continued locally on `feature/offline-audio-quality` at that base. The [progress digest command](../progress.md#inputs-and-offline-verification) gave `68b801b22da3690c94125b821a21f8be1e413842a4cdb5f514e71d54c4d28520` before edits and `0dde77b411b8abef5d2790a99b9aed16b189abb720d215f135ee45c24afdc879` at the first offline checkpoint. It includes untracked implementation inputs. Other guides and local Aegis configuration are outside its scope. The narrower [review-time command](../handoff.md#read-and-verify) gave `d27cdd0588c31045269bc61bb4895a553c8f21bb4a335e5d63ea2937eb89f4a2` before edits. The original P0 still hashes to `9ed1a0231437d3f2cb646d8eec9426741e5c58fd8d59634a545ed8115af4280d`. The review at `e3b6c7a` depended on additional files. The implemented native checkpoint was `8958166` with later corpus changes in `tools/corpus.py` and `tests/test_corpus.py`.

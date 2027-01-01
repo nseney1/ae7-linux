@@ -18,6 +18,8 @@ On 2027-01-01 UTC, separate test executables built from the development tree bas
 | [Reconstruction bounds](performance.md#reconstruction-cost) on synthetic stereo, based on `b264509`, 2027-01-01 UTC | The independent short-vector checks bounded the largest normalized peak difference at 0.00004002 for this model. One alternating pattern peaked at 0.646506 in the model and about 0.864098 under ideal sinc. | A narrow calculation interval for one waveform model cannot establish a general ceiling. The serial reference stays test-only. |
 | Simulated 48 kHz stereo duplex with a 32-frame period and 128-frame buffer | With a full write accepted and cancellation inside it, the native loop submitted 128 playback and 32 capture frames. A trial limited to one period with extra cancellation checks submitted 32 and zero. | Only the trial stopped before the peer read. Native behavior is unchanged. Physical queues, timing and device recovery remain unverified. |
 
+Follow-up on `b264509` with the [linked trial](performance.md#duplex-service) on 2027-01-01 UTC covered four rates, unequal readiness, a late stop and possible ring occupancy. The added guard checks cost CPU at every setting. No actual queue, scheduler deadline, converter, physical route or live stop was measured.
+
 ## Read-only diagnostics
 
 On Mint 22.3 on 2026-12-31 UTC, both isolated status watches used one read-only control open and four successful endpoint queries. Ordinary status made 74 mixer reads and zero TLV reads. With `--levels` it made 101 mixer reads and 42 TLV reads. Neither trace showed a PCM open, lock, write, subprocess or socket. The isolated desktop client could not connect. The executable linked libasound, libc, libm, the loader and vDSO.

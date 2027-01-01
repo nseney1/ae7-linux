@@ -6,6 +6,10 @@ See the new file measurements below and the earlier [CPU comparison and threadin
 
 The Q03 study in the source tree at `docs/specs/audio-quality/band-model.md` compared startup and validation with a serial reconstruction, then compared the same binary with and without optional screening. On this host on 2027-01-01 UTC the 960000-frame median CPU cost fell from 2799.86 to 1347.53 ms with screening. Maximum peak RSS stayed at 10128 KiB for both. A follow-up with unequal channels raised p95 elapsed from 65.71 to 76.90 ms. The follow-up failed the stated acceptance rule. Keep serial computation as the reference. The trial is outside the CLI and the model alone cannot provide a protective ceiling.
 
+## Duplex service
+
+The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.
+
 ## File analysis cost
 
 On 2027-01-01 UTC the serial analyzer `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` ran against validation control `9dc1c262f20e8ab191133d0b02b063502a53c5d9298d187fe3ec3d74a79f37fd`. Both use Blood 0.0.29, Clang 19.1.1, generic x86-64 and the same snapshot reader, size, bytes and cancellation checks. The control reports only the frame count and existing transfer-scale peak. The difference includes executable startup and output formatting. The prior CLI has no analyzer timing.

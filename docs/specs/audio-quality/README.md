@@ -2,6 +2,8 @@
 
 **Offline checkpoint, 2027-01-01 UTC.** The [command reference](../../commands.md#offline-analysis) now includes Q01 and Q02. See the [run evidence](evidence.md) for results, failures and remaining limits. Q03–Q14 are test-only experiments. No new gain, EQ, rendering, codec, device configuration or live audio permission follows from this plan.
 
+The [reconstruction study](band-model.md) and [linked duplex trials](duplex.md) extend the first checkpoint. The former still shows a large disagreement with ideal sinc for some inputs. The latter measures additional work to stop before a ready peer and leaves downstream delay unknown.
+
 Start by measuring a short, local stereo file without requiring a sound card. That gives every later processing stage the same test input, exact integer reference and privacy boundary. Keep the original audio path available. A listener who chooses no processing must receive the same PCM samples as before.
 
 | Reader | Start with |

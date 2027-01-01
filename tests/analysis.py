@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import resource
 import signal
 import struct
 import subprocess
@@ -55,12 +56,18 @@ class Analysis(unittest.TestCase):
         self.root = Path(temp.name)
         self.sample = self.root / "private-marker.pcm"
 
-    def invoke(self, *args, fault=None, stdout=subprocess.PIPE):
+    def invoke(self, *args, fault=None, stdout=subprocess.PIPE, sink_limit=None):
+        def limit_output():
+            # Only the child. Keep stderr on a pipe so the diagnostic can complete.
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (sink_limit, sink_limit))
+
         env = {}
         if fault:
             env.update(LD_PRELOAD=str(BUILD / "analysis_io.so"), ANALYSIS_FAULT=fault)
         result = subprocess.run([BUILD / "ae7", "analyze", *args], cwd=self.root, env=env,
-                                stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.PIPE, timeout=5)
+                                stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.PIPE, timeout=5,
+                                preexec_fn=limit_output if sink_limit is not None else None)
         self.assertNotIn(b"private-marker", result.stderr + (result.stdout or b""))
         return result
 
@@ -230,6 +237,23 @@ class Analysis(unittest.TestCase):
             failed = self.invoke(*args, stdout=sink)
         self.assertEqual((failed.returncode, failed.stderr), (1, b"ae7: output failed\n"))
         self.assertCountEqual(self.root.iterdir(), [second, self.sample])
+
+    def test_partial_output(self):
+        raw = b"secret!!"
+        expected = self.check(raw)
+        output = self.root / "private-marker.json"
+        for limit in (0, 31, len(expected)-1, len(expected)):
+            with self.subTest(limit=limit):
+                with output.open("wb") as sink:
+                    result = self.invoke("pcm", self.sample, "48000", "S16_LE", "2",
+                                         stdout=sink, sink_limit=limit)
+                self.assertEqual((result.returncode, result.stderr),
+                                 (0, b"") if limit == len(expected) else (1, b"ae7: output failed\n"))
+                self.assertEqual(output.read_bytes(), expected[:limit])
+                self.assertNotIn(raw, output.read_bytes())
+                self.assertNotIn(b"private-marker", output.read_bytes())
+                self.assertCountEqual(self.root.iterdir(), [self.sample, output])
+                self.assertEqual(self.sample.read_bytes(), raw)
 
     def test_read_boundaries_and_cancellation(self):
         raw = struct.pack("<hh", -5, 91)*4097

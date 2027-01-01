@@ -6,6 +6,8 @@ Creative's Windows specifications describe comparison targets. The Linux column 
 
 On 2027-01-01 UTC, CLI `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` passed [local stereo analysis](commands.md#offline-analysis) on synthetic files at 44100, 48000, 88200 and 96000 Hz. Fixtures covered S16_LE, sign-extended S24_IN32_LE and S32_LE. They checked endpoints, silence, high-precision peak and RMS, exact integer energy through a separate test build, interruption and output failure. Seven private-namespace traces covered success and refusals without a device, service, side file or child process. See the [matched cost measurements](performance.md#file-analysis-cost).
 
+The same CLI on a working tree based on `879044f` passed a later [isolated check](testing.md#automated-and-isolation-checks) on 2027-01-01 UTC with 35 invocations. It checked the 26 generated files, inherited signal masks, late failures and exact output. The selected calls showed no device or service access. Separate short-output tests left a partial line and correctly failed. These observations apply to the specified Linux loader, trace classes, files and executable.
+
 This feature reports digital samples only. No decoder, true-peak or loudness meter, correction, renderer, level change or file export is enabled by it. Hardware, listening and package results below retain their original build boundaries. The owner's original 250 Ω DT 1990 PRO with Dekoni Audio Elite Velour pads uses the inner SB1521 3.5 mm socket. Fit, wear, measured output and response remain unknown.
 
 ### Experiments outside the CLI

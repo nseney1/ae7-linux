@@ -67,7 +67,8 @@ A passing fixture changes only its own evidence class. Opening a stream, a liste
 9. **Q07 and Q15.** Add a [conditional whole-band estimate](response.md) for the actual converter taps. Exercise a narrow negative control first. Measure setup and phase costs separately from the added grid and keep all existing time-domain tests.
 10. **Q15–Q17.** [Repeat the linked receiver builds](fixture-builds.md) under two independent roots. Retain debug data and all earlier differences. Require byte equality within each pair before repeating the duplex, binding, consent and expiry measurements.
 11. **Q13 and Q15.** Compare [seeks and missing packets](seek.md) with uninterrupted output from each decoder. Retain S32 precision failures. Separate lost pages from declared empty frames, score errors inside and outside gaps and pair process costs at the same positions.
-12. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
+12. **Q01–Q02.** Recheck [isolated reads and output](analysis-grid.md#isolated-reads-and-output-failure) on the full grid including signal masks, late malformed data and redirected output. Test missing cancellation checks and output before close in trace replay.
+13. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
 
 ## Decisions still open
 

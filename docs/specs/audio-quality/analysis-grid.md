@@ -18,8 +18,10 @@ Both runs used Linux x86-64 7.0.0-56-generic, Python 3.12.3, Blood 0.0.29, gener
 
 | Case | FL energy, squared counts | FR energy, squared counts |
 | --- | ---: | ---: |
-| S32 full endpoints, 96000 Hz | 4.4272185776902924e+24 | 4.427218573567124e+24 |
-| S32 changed last frame, 96000 Hz | 4.427213966004274e+24 | 4.4272139618811097e+24 |
+| S32 full endpoints, 96000 Hz | 4427218577690292387840000 | 4427218573567123784640000 |
+| S32 changed last frame, 96000 Hz | 4427213966004273960452097 | 4427213961881109652219392 |
+
+The first transcription rounded these four integers into scientific notation. The local reports retained every digit. The corrected values above match 960000 times each endpoint squared, then 959999 times its square plus one.
 
 The stored [negative tests](../../../tests/quality_matrix_tests.py) change a single unit of energy without changing the level, corrupt counts and levels, remove or repeat a trial, reverse the channels, change either binary, inject private markers, break output and test a missing compiler. The first test returned 2 because the command was absent. Buffered output on a full device returned 120. A missing compiler initially gave the same error as a bad record. Explicit report delivery and a distinct build error fixed those cases. All five tests passed. The measure command fails at the first comparison error and names the case number. Keep any failure with the run instead of inferring unobserved readings.
 
@@ -32,6 +34,18 @@ The stored [negative tests](../../../tests/quality_matrix_tests.py) change a sin
 | Both 12187-byte reports | `3fb622467c01f3ab30898087bf35f64645c1c328b2c528c8293309210c9b7424` |
 
 The local reports `build/analysis-grid-6343963f-d6ca-43a0-a929-51dfaa525d05.json` and `build/analysis-repeat-67d93309-df51-45a1-840d-34e8eba433df.json` matched byte for byte. The CLI and the independent desktop command also matched their pre-test executables. The linked receiver fixture built with symbols differed in build ID, temporary paths and debug data. Its 753664-byte executable code section matched with SHA-256 `6d6ce1aa884937d993339701a4b277f53139d324828319a02d6a0f233f3a98e2`. The 25 CLI and 12 optical tests passed. Keep the receiver out of any binary reproducibility or hardware claim.
+
+## Isolated reads and output failure
+
+**2027-01-01 UTC.** The earlier [trace replay](../../../tests/analysis_trace.py) accepted output before closing the cancellation descriptor. It also accepted removal of all cancellation reads. The seven original isolated invocations omitted the longer files, and the filter did not record changes of signal mask. Keep that earlier evidence separate.
+
+On the working tree at `879044ff5c3ba9ade8aa252bb5577a7e575e7b58` with [input digest](../progress.md#inputs-and-offline-verification) `481ebc9d101a1d8d0a8bbc67c479a693eb6d36ec5b3bc18b667bf960b9c8d030`, the CLI hash above was unchanged. `make test-analysis` passed 13 public and exact-energy tests, nine trace tests and four cost checks. `make isolation-fixtures` passed 20 simulated operations and **35 separate analyzer invocations**. The outer sandbox first denied the namespace setup with `NETLINK_ROUTE`. The successful run used the same isolated command with private devices, network, home and temporary files. It mounted the system runtime, tests and build directory read-only.
+
+* Trace the 26 files in the order above and repeat the eight-byte case with SIGUSR1 and SIGPIPE already blocked. Check the complete v1 line against the independent integer and Decimal reference. Also require exact errors and empty stdout for a missing file, a size mismatch, an invalid first or final signed sample, a final carrier marker, two disallowed options and a malformed rate. The side-file option test also inherits the blocked signals. Check the directory contents and original bytes after each call.
+* Check the exact process and loader, file metadata and descriptor lifetime. Require one cancellation check before each positioned read of up to 4096 frames. Verify each offset, length and return count, including the last short read. A successful scan checks each calculation block after source close and once more before output. Require cancellation close, mask restoration and the expected handling of SIGPIPE around the single write. Reject extra processes, device access, socket calls, unexpected paths and unrecognized calls in the selected classes even when denied. Raw read and write arguments keep sample and report contents out of the temporary traces.
+* Separately redirect the real CLI to a temporary regular file. Limit only the child's file size to zero bytes, 31 bytes, one byte short of a full line and exactly the full length. Ignore SIGXFSZ in that child. The first three runs retained exactly the allowed prefix and returned 1 with `ae7: output failed`. The third can look like complete JSON. Only the fourth returned 0. No source name or sample marker appeared in the file. Discard all output from a failed process.
+
+These observations are specific to this Linux x86-64 loader, strace filter, build and generated inputs. They cannot establish every possible signal interleaving, device behavior, trailing storage error or a general property of arbitrary executables. The [other fault tests](../../../tests/analysis.py) cover short reads, retries, interruption and source changes separately.
 
 ## Reproduce and check
 

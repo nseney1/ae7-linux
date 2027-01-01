@@ -58,6 +58,7 @@ The validator should have public tests for a valid synthetic run, missing units,
 3. For an exact claim use full byte and label comparison. For an approximate one report aligned maximum absolute error, RMS error, spectral error in declared bands, DC bias, clipping, delay and tail. Use a null residual only for adequately aligned, matched and equivalent processes. Record any delay, gain or cropping applied for the analysis. Preserve the unadjusted result too.
 4. For codecs, measure full output bytes, bitrate, peak and average rate, frame loss patterns, decoder delay and CPU separately. For processing, report latency, sample and reconstructed peak, loudness, DC, crest and relevant artifacts. A single metric cannot rank everything. Declare how silence and missing information are handled. A mono metric can miss a channel swap.
 5. Freeze gates before examining final outputs. Reject a method with a wrong channel, lost sample, invalid state, missing reason, changed authorization behavior or undeclared transformation. Compare failures and worst cases as well as averages.
+6. For [isolated file checks](analysis-grid.md#isolated-reads-and-output-failure) use the same generated file grid as the arithmetic comparisons. Retain the loader and syscall filter scope. Reject missing, repeated or reordered reads, cancellation checks and descriptor closes. Include an inherited mask, an invalid final chunk and a sink that can accept all but the newline. Do not accept a process failure even if its output parses.
 
 ## Performance and latency
 

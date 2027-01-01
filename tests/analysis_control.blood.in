@@ -1,0 +1,32 @@
+// Disposable Q15 control. Match source validation and closure, then report
+// only the frame count and existing transfer-scale peak. No audio service.
+priv fn validated(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() == 1 && args[0] == "--version" {
+        return release_version()
+    }
+    check_analysis_path()?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let source = analysis_source(args, token.fd)?
+    check_cancel(token.fd)?
+    "${source.frames} ${source.peak}\n"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        try {
+            let output = validated(std.os.args())?
+            std.sys.Stdio.write_out_no_sigpipe(output)?
+            0
+        } catch {
+            Error { message } => {
+                std.sys.Stdio.eprintln("ae7: $message")
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("ae7: output failed")
+                1
+            },
+        }
+    }
+}

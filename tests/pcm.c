@@ -13,6 +13,7 @@
 // outside the timed sample calls. No production hooks or timing thresholds.
 static const char *profile, *test_case;
 static int measuring, isolated_slot, cpu_audit, period_io, echo_taps, sparse_taps;
+static int trial, invalidated, guard_fd = -1;
 static int16_t stimulus[48000][2];
 static uint64_t poll_calls, poll_events;
 static uint64_t configured, first_io, last_io, sample_cpu, sample_calls;
@@ -23,6 +24,7 @@ __attribute__((constructor)) static void enable_measurements(void) {
     cpu_audit = profile && quantum;
     period_io = cpu_audit && !strcmp(quantum, "period");
     test_case = getenv("AE7_CASE");
+    trial = test_case && !strncmp(test_case, "period-", 7);
     measuring = test_case && !strncmp(test_case, "marker", 6);
     if (measuring) {
         if (!strcmp(test_case, "marker-echo-183")) echo_taps = 183;
@@ -154,6 +156,15 @@ static int simulate_wait(struct pollfd *fds, nfds_t count, uint64_t timeout, int
 }
 
 int poll(struct pollfd *fds, nfds_t count, int timeout) {
+    // Remember the duplex guard. Inject an event only if it is monitored.
+    if (trial && count == 4 && !invalidated) guard_fd = fds[1].fd;
+    if (invalidated && guard_fd >= 0) {
+        for (nfds_t i = 0; i < count; ++i) {
+            if (fds[i].fd != guard_fd) continue;
+            fds[i].revents = POLLIN;
+            return 1;
+        }
+    }
     int rc = count < 2 || timeout <= 0 ? (int)syscall(SYS_poll, fds, count, timeout) :
                                         simulate_wait(fds, count, (uint64_t)timeout * NS_PER_MS, 0);
     poll_calls++;
@@ -206,6 +217,7 @@ int snd_pcm_poll_descriptors_revents(snd_pcm_t *pcm, struct pollfd *fds, unsigne
         if (fds[i].revents) *events |= s->direction == SND_PCM_STREAM_CAPTURE ? POLLIN : POLLOUT;
     }
     if (!*events) return 0;
+    if (trial && scenario("period-ready") && s->direction == SND_PCM_STREAM_PLAYBACK) raise(SIGINT);
     if (!s->observed++ && (scenario("multi-descriptor") || scenario("interrupt-once") || scenario("drain-setup")))
         record("observed readiness %s\n", label(s->direction));
     if (scenario("revents-error")) return -EIO;
@@ -455,6 +467,11 @@ static long transfer(struct stream *s, unsigned long requested) {
     assert((s->format == SND_PCM_FORMAT_S16_LE || s->format == SND_PCM_FORMAT_S32_LE) && s->applied);
     assert(s->rate == 44100 || s->rate == 48000 || s->rate == 88200 || s->rate == 96000);
     assert(requested && requested <= s->buffer);
+    if (trial && !scenario("period-short") && !scenario("period-partial") && !scenario("period-empty")) {
+        if (scenario("period-pending") && s->direction == SND_PCM_STREAM_CAPTURE && requested > 37)
+            return 37;
+        return requested;
+    }
     if (carrier()) {
         assert(getenv("AE7_NONAUDIO") && getenv("AE7_OPTICAL_ON"));
         assert(s->frames % 1536 + requested <= 1536);
@@ -658,8 +675,23 @@ static long supply_samples(snd_pcm_t *pcm, void *data, unsigned long count) {
     return n;
 }
 
+// Log every attempt including EAGAIN. Interrupt inside the simulated call,
+// after any accepted samples have reached the fixture and before returning.
+static long observed(snd_pcm_t *pcm, unsigned long requested, long rc) {
+    if (!trial) return rc;
+    struct stream *s = (struct stream *)pcm;
+    record("io %s %lu %ld\n", label(s->direction), requested, rc);
+    if (s->direction == SND_PCM_STREAM_PLAYBACK) {
+        if (scenario("period-guard")) invalidated = 1;
+        if (scenario("period-write") || scenario("period-empty") ||
+            (scenario("period-partial") && rc > 0) ||
+            (scenario("period-final") && s->frames == s->rate)) raise(SIGINT);
+    } else if (scenario("period-read")) raise(SIGINT);
+    return rc;
+}
+
 long snd_pcm_writei(snd_pcm_t *pcm, const void *data, unsigned long count) {
-    if (!profile) return accept_samples(pcm, data, count);
+    if (!profile) return observed(pcm, count, accept_samples(pcm, data, count));
     // The CPU audit measures phase boundaries only. Per-call thread
     // clocks would add two system calls to every successful short I/O.
     uint64_t start = cpu_audit && first_io ? 0 : cpu_ns();
@@ -671,7 +703,7 @@ long snd_pcm_writei(snd_pcm_t *pcm, const void *data, unsigned long count) {
 }
 
 long snd_pcm_readi(snd_pcm_t *pcm, void *data, unsigned long count) {
-    if (!profile) return supply_samples(pcm, data, count);
+    if (!profile) return observed(pcm, count, supply_samples(pcm, data, count));
     // The CPU audit measures phase boundaries only. Per-call thread
     // clocks would add two system calls to every successful short I/O.
     uint64_t start = cpu_audit && first_io ? 0 : cpu_ns();
@@ -685,6 +717,7 @@ long snd_pcm_readi(snd_pcm_t *pcm, void *data, unsigned long count) {
 int snd_pcm_drain(snd_pcm_t *pcm) {
     struct stream *s = (struct stream *)pcm;
     assert(s->direction == SND_PCM_STREAM_PLAYBACK);
+    if (trial && scenario("period-drain")) raise(SIGINT);
     if (carrier()) {
         assert(s->frames && !(s->frames % 1536));
         record("carrier frames=%u calls=%u\n", s->frames, s->calls);
@@ -720,6 +753,10 @@ int snd_pcm_drain(snd_pcm_t *pcm) {
 
 snd_pcm_state_t snd_pcm_state(snd_pcm_t *pcm) {
     struct stream *s = (struct stream *)pcm;
+    if (trial) {
+        record("state\n");
+        if (scenario("period-state") || (s->drain_pending && scenario("period-pending"))) raise(SIGINT);
+    }
     if (scenario("poll-xrun")) return SND_PCM_STATE_XRUN;
     if (scenario("poll-suspend")) return SND_PCM_STATE_SUSPENDED;
     if (s->drain_pending && scenario("drain-setup")) return SND_PCM_STATE_SETUP;

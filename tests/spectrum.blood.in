@@ -1,0 +1,143 @@
+// One synthetic stereo window. No file, device or export interface.
+@derive(std.Json)
+struct Spectrum {
+    slot: str
+    rate_hz: u64
+    length: u64
+    size: u64
+    padding: u64
+    window: str = "periodic Hann"
+    origin: u64 = 0
+    hop: u64
+    detrend: bool = false
+    windows: u64 = 1
+    units: str = "FS^2/Hz"
+    spacing_hz: f64
+    spacing_cycles: f64
+    enbw_hz: f64
+    density: Vec<f64> = []
+    power: f64 = 0.0
+    band: str = "[F/8,F/4)"
+    band_power: f64 = 0.0
+    tone_bin: Option<u64> = .None
+    amplitude: Option<f64> = .None
+    state: str = "not-tone"
+}
+
+priv fn generate(name: str, length: u64, size: u64, tone: u64) -> Vec<f64> fails { Error } {
+    let data = Vec.with_capacity<f64>(length)
+    let seed: u64 = 17
+    for n in 0..length {
+        let step = std.f64.TAU * n.to_f64() / size.to_f64()
+        data.push(match name {
+            "silence" => 0.0,
+            "cos" => (step * tone.to_f64()).cos(),
+            "sin" => if tone == 0 || 2 * tone == size { 0.0 } else { (step * tone.to_f64()).sin() },
+            "two" => 0.25 * (step * 2.0).cos() + 0.5 * (step * 5.0).sin(),
+            "offset" => (step * (tone.to_f64() + 0.5)).cos(),
+            "noise" => {
+                seed = (25173 * seed + 13849) % 65536
+                seed.to_f64() / 32768.0 - 1.0
+            },
+            _ => fail Error { message: "invalid generator" }
+        })
+    }
+    data
+}
+
+// Squared magnitude of the unnormalized DFT. The omitted tail is zero.
+priv fn bin_power(data: [f64], k: u64, size: u64) -> f64 {
+    let real = 0.0
+    let imag = 0.0
+    for n in 0..data.len() {
+        let phase = std.f64.TAU * ((k * n) % size).to_f64() / size.to_f64()
+        real = real + data[n] * phase.cos()
+        imag = imag - data[n] * phase.sin()
+    }
+    real * real + imag * imag
+}
+
+priv fn spectrum(args: [str]) -> Spectrum fails { Error } {
+    if args.len() != 8 { fail Error { message: "invalid experiment" } }
+    let slot = args[2]
+    if slot != "FL" && slot != "FR" { fail Error { message: "invalid channel" } }
+    let rate = std.num.parse_u64(args[3]) ?? 0
+    if rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000 {
+        fail Error { message: "invalid rate" }
+    }
+    let length = std.num.parse_u64(args[4]) ?? 0
+    let size = std.num.parse_u64(args[5]) ?? 0
+    let tone = std.num.parse_u64(args[6]) ?? 129
+    if length < 3 || length > 64 || size < length || size > 128 || tone > size / 2 ||
+       "$rate" != args[3] || "$length" != args[4] || "$size" != args[5] || "$tone" != args[6] {
+        fail Error { message: "invalid dimensions" }
+    }
+    let left = generate(args[0], length, size, tone)?
+    let right = generate(args[1], length, size, tone)?
+    let name = if slot == "FL" { args[0] } else { args[1] }
+    let window = Vec.with_capacity<f64>(length)
+    let weighted = Vec.with_capacity<f64>(length)
+    let gain = 0.0
+    let norm = 0.0
+    for n in 0..length {
+        let w = match args[7] {
+            "hann" => 0.5 - 0.5 * (std.f64.TAU * n.to_f64() / length.to_f64()).cos(),
+            "zero-sum" => if n == 0 { 1.0 } else if n == 1 { -1.0 } else { 0.0 },
+            "zero-power" => 0.0,
+            _ => fail Error { message: "invalid window" }
+        }
+        gain = gain + w
+        norm = norm + w * w
+        window.push(w)
+        weighted.push(w * (if slot == "FL" { left[n] } else { right[n] }))
+    }
+    if norm == 0.0 { fail Error { message: "zero window power" } }
+    if gain == 0.0 { fail Error { message: "zero window gain" } }
+    let result = Spectrum {
+        slot: slot.clone(), rate_hz: rate, length, size, padding: size - length, hop: length,
+        spacing_hz: rate.to_f64() / size.to_f64(), spacing_cycles: 1.0 / size.to_f64(),
+        enbw_hz: rate.to_f64() * norm / (gain * gain)
+    }
+    for k in 0..=(size / 2) {
+        let square = bin_power(weighted, k, size)
+        let paired = k != 0 && 2 * k != size
+        let factor = if paired { 2.0 } else { 1.0 }
+        let density = factor * square / (rate.to_f64() * norm)
+        let power = density * result.spacing_hz
+        result.density.push(density)
+        result.power = result.power + power
+        // Whole bins, selected by center. No fractional edge interpolator.
+        if 8 * k >= size && 4 * k < size { result.band_power = result.band_power + power }
+        // Estimate amplitude only for known isolated synthetic lines.
+        if k == tone && (name == "cos" || name == "sin") {
+            result.tone_bin = .Some(k)
+            if (k * length) % size != 0 { result.state = "incoherent" }
+            else if paired && bin_power(window, 2 * k, size).sqrt() > gain * 1e-12 {
+                result.state = "overlap"
+            } else {
+                result.amplitude = .Some(factor * square.sqrt() / gain)
+                result.state = "resolved"
+            }
+        }
+    }
+    if result.power == 0.0 {
+        result.amplitude = .None
+        result.state = "silence"
+    }
+    result
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let result = spectrum(std.os.args()) catch {
+            Error { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            }
+        }
+        let output = std.json.encode(result)
+        output.push("\n")
+        let .Ok(_) = try std.sys.Stdio.write_out(output) else { return 1 }
+        0
+    }
+}

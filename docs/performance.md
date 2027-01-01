@@ -1,6 +1,35 @@
 # Offline cost and sample fidelity
 
-For current results, see the [paired CPU comparison and threading trial](#cpu-review-on-2027-01-01-utc). Earlier measurements below retain the full development history.
+See the new file measurements below and the earlier [CPU comparison and threading trial](#cpu-review-on-2027-01-01-utc).
+
+## File analysis cost
+
+On 2027-01-01 UTC the serial analyzer `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` ran against validation control `9dc1c262f20e8ab191133d0b02b063502a53c5d9298d187fe3ec3d74a79f37fd`. Both use Blood 0.0.29, Clang 19.1.1, generic x86-64 and the same snapshot reader, size, bytes and cancellation checks. The control reports only the frame count and existing transfer-scale peak. The difference includes executable startup and output formatting. The prior CLI has no analyzer timing.
+
+From the checkout, after `make test-analysis`, use the following commands with no host sound devices. The second comparison needs the preserved pre-change executable under the given name.
+
+```sh
+BLOOD_JOBS=2 python3 -B tests/analysis_cost.py --runs 30
+python3 -B tests/benchmark.py --cpu --runs 30 --case status --case levels --case preview24 \
+  --compare build/pre-q01-pM3oZOHh/ae7 --sha256 b43fba2acf845e061e8844cdfd3f47a54a9f7b5ced54c13e71534ec93a4abe4d
+```
+
+The i9-9900K host exposed 16 logical CPUs, kernel 7.0.0-56-generic and a powersave governor. One-minute load went from 11.61 to 11.57. Two warm-up pairs precede 30 alternating pairs per case. All summaries and inputs matched expectations. The fixture collected Linux VmHWM at exit. CPU is child user plus system time. Elapsed uses the monotonic clock. Times are milliseconds. Values are medians except nearest-rank p95 and maximum. Each pair of numbers shows validation then analysis. Δ is the median of paired CPU differences.
+
+| Stereo case | CPU | Δ CPU | Elapsed | p95 elapsed | Maximum elapsed | Peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Version only | 0.7075 / 0.8015 | +0.064 | 0.8268 / 0.9153 | 0.9088 / 1.0375 | 0.9995 / 1.0979 | 2472 / 2740 |
+| 44100 S16 one frame | 0.7525 / 0.793 | +0.056 | 0.8702 / 0.9104 | 0.9199 / 0.9993 | 0.9298 / 1.0229 | 2540 / 2958 |
+| 88200 S32 sparse 4097 frames | 0.806 / 0.915 | +0.103 | 0.9333 / 1.034 | 1.1159 / 1.1321 | 1.2157 / 1.1861 | 2572 / 3022 |
+| 48000 S24 in 32 alternating one second | 1.302 / 1.9235 | +0.67 | 1.4666 / 2.0875 | 1.5853 / 2.5514 | 1.6175 / 2.9743 | 2916 / 3368 |
+| 96000 S32 silence ten seconds | 11.0815 / 20.7565 | +9.2135 | 11.4098 / 21.2051 | 18.2041 / 34.2577 | 20.3943 / 39.2983 | 10056 / 10492 |
+| 96000 S32 both rails ten seconds | 10.93 / 27.4615 | +15.1895 | 11.1999 / 27.7502 | 20.4082 / 52.0748 | 22.4257 / 71.1272 | 10072 / 10492 |
+
+One snapshot uses at most 7,680,000 sample bytes with a 32,768-byte reader chunk. The analyzer adds two fixed accumulators and a bounded report. Peak RSS includes the loader, runtime, allocator and profiling fixture. Exact heap allocations and independent-host variation remain unmeasured. Thirty launches cannot characterize p99 or device deadlines. No worker, SIMD change or timing threshold follows.
+
+In a separate comparison against `b43fba2a` all 30 pairs per simulated case matched. Median paired CPU changes were +0.024 ms for status, +0.0165 ms with levels and +1.0275 ms for the 24-bit preview. Preview CPU was lower in only one pair. Elapsed p95 changed from 2.7439 to 2.6088 ms, 2.2747 to 2.4477 ms and 11.6089 to 14.9056 ms respectively. An earlier analyzer build `2a64f894` also had a preview regression (+0.4385 ms paired CPU and a p95 change from 10.057 to 12.0877 ms). Shared load and executable differences limit attribution. No hardware access, calibration or end-to-end latency measurement occurred.
+
+## Earlier fixture comparisons
 
 On the Mint x86-64 host, build with `make test`. Run `python3 tests/benchmark.py` in an environment without `/dev/snd`. Add `--baseline build/review-e3b6c7a/ae7` for the matched comparison when the locally archived binary described in the checkout’s `docs/specs/review.md` is available. The script checks its SHA-256, proves fixture loading for each executable and refuses visible sound devices. The archive is outside the distribution.
 

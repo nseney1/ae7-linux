@@ -1,0 +1,144 @@
+// Test-only S32 stereo. One virtual tick is 1 / (input_hz * p) seconds.
+@derive(std.Json)
+struct Conversion {
+    p: u64
+    q: u64
+    delay: u64
+    frames: u64
+    complete_hops: u64
+    left: Vec<f64> = []
+    right: Vec<f64> = []
+}
+
+priv fn fixture_rate(s: str) -> u64 fails { Error } {
+    match s {
+        "44100" => 44100, "48000" => 48000, "88200" => 88200, "96000" => 96000,
+        _ => fail Error { message: "invalid rate" }
+    }
+}
+
+// Center at 0.95 times the lower Nyquist, taper by a raised cosine
+// to the sixth power. Normalize each P-spaced phase to steady unity.
+priv fn sinc_table(p: u64, width: u64, d: u64) -> Vec<f64> {
+    let taps = Vec.filled<f64>(2*d+1, 0.0)
+    let sums = Vec.filled<f64>(p, 0.0)
+    for i in 0..taps.len() {
+        let x = (i.to_f64() - d.to_f64()) * std.f64.TAU / 2.0
+        let a = x * 0.95 / width.to_f64()
+        let w = 0.5 + 0.5 * (x / d.to_f64()).cos()
+        let w3 = w*w*w
+        let value = if i == d { 1.0 } else { w3 * w3 * a.sin() / a }
+        taps[i] = value
+        sums[i % p] = sums[i % p] + value
+    }
+    for i in 0..taps.len() { taps[i] = taps[i] / sums[i % p] }
+    taps
+}
+
+priv fn resample(source: Program, fi: u64, fo: u64, cancel: i32, meter: bool) -> Conversion needs { Interrupt } fails { Error } {
+    if meter && (fi <= 48000 || fo != 48000 || source.source_format != "S16_LE") {
+        fail Error { message: "invalid meter conversion" }
+    }
+    let a = fi
+    let b = fo
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    let p = fo / a
+    let q = fi / a
+    let width = std.num.max(p, q)
+    // Only four rates are admitted and the source is bounded at ten
+    // seconds. P,Q <= 320, D <= 51200, N*P <= 307200000.
+    let d = if fi == fo { 0 } else { 160*width }
+    let count = (source.frames*p + q - 1)/q
+    if count > fo*10 { fail Error { message: "output limit" } }
+    let hops = std.num.min(source.frames*10/fi, count*10/fo)
+    let keep = if meter || count <= 10000 { count } else { 1 }
+    let out = Conversion { p, q, frames: count, delay: d, complete_hops: hops,
+                           left: Vec.with_capacity<f64>(keep), right: Vec.with_capacity<f64>(keep) }
+    if fi == fo {
+        // Original integers are already the result. Use exact power-of-two
+        // scaling only for the normalized fixture trace.
+        for n in 0..count {
+            if count <= 10000 || n + 1 == count {
+                out.left.push(source.wide[2*n].to_f64() / 2147483648.0)
+                out.right.push(source.wide[2*n+1].to_f64() / 2147483648.0)
+            }
+        }
+        return out
+    }
+    let taps = sinc_table(p, width, d)
+    let span = (2*d)/p + 1
+    let ring = Vec.filled<f64>(2 * span, 0.0)
+    let n: u64 = 0
+    for m in 0..count {
+        if m % 4096 == 0 { check_cancel(cancel)? }
+        let t = d + m*q
+        let newest = t/p
+        // Zero-initialized history and a bounded zero flush through the
+        // last aligned output. No upsampled signal or padded programme.
+        while n <= newest {
+            let i = 2*(n % span)
+            if n < source.frames && meter {
+                ring[i] = source.narrow[2*n].to_f64() / 32768.0
+                ring[i+1] = source.narrow[2*n+1].to_f64() / 32768.0
+            } else if n < source.frames {
+                ring[i] = source.wide[2*n].to_f64() / 2147483648.0
+                ring[i+1] = source.wide[2*n+1].to_f64() / 2147483648.0
+            } else {
+                ring[i] = 0.0
+                ring[i+1] = 0.0
+            }
+            n = n + 1
+        }
+        let k = t % p
+        let head = newest % span
+        let left = 0.0
+        let right = 0.0
+        while k < taps.len() {
+            left = left + taps[k] * ring[2*head]
+            right = right + taps[k] * ring[2*head+1]
+            head = if head == 0 { span - 1 } else { head - 1 }
+            k = k + p
+        }
+        if !left.is_finite() || !right.is_finite() { fail Error { message: "invalid output" } }
+        // The meter retains up to ten seconds of aligned binary64 stereo.
+        // The separate trace test keeps only the last frame for long cases.
+        if meter || count <= 10000 || m + 1 == count {
+            out.left.push(left)
+            out.right.push(right)
+        }
+    }
+    out
+}
+
+priv fn conversion(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() != 3 { fail Error { message: "invalid fixture" } }
+    let fi = fixture_rate(args[0])?
+    let fo = fixture_rate(args[1])?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let input = ["analyze", "pcm", "source", args[0].clone(), "S32_LE", args[2].clone()]
+    let source = analysis_source(input, token.fd)?
+    let out = resample(source, fi, fo, token.fd, false)?
+    check_cancel(token.fd)?
+    std.json.encode(out)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        try {
+            let line = conversion(std.os.args())?
+            std.sys.Stdio.write_out("$line\n")?
+            0
+        } catch {
+            Error { message } => {
+                std.sys.Stdio.eprintln(message)
+                1
+            },
+            std.sys.IoError { .. } => 1,
+        }
+    }
+}

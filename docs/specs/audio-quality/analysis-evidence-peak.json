@@ -1,0 +1,88 @@
+[
+  {
+    "schema": "ae7.quality-evidence.v1",
+    "task": "Q01",
+    "id": 1,
+    "at": "2027-01-01T03:13:05Z",
+    "supersedes": null,
+    "claim": "silence-v1",
+    "class": "fixture",
+    "status": "passed",
+    "reason": null,
+    "build": {
+      "component": "cli",
+      "revision": "d7a00784384ef3aaf0ce1d065139ca5f225c407c",
+      "inputs": "6f1b263a32d7911c819f5aab41a814ac755c620fafcd2cceb3d67a702980e2e8",
+      "dirty": true,
+      "binary": "716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8",
+      "archive": "8f28e70d89c57f987c6808730f45899c08cad81a7f2db73f804f2558a20f1778",
+      "toolchain": "blood-0.0.29-clang-19.1.1-generic",
+      "alsa": "1.2.11"
+    },
+    "environment": "linux-amd64-device-free",
+    "stimulus": {
+      "generator": "silence-v1",
+      "rights": "original-MIT",
+      "slots": [
+        "FL",
+        "FR"
+      ],
+      "rate_hz": 48000,
+      "format": "S16_LE",
+      "frames": 2
+    },
+    "path": "analyze-pcm-v1",
+    "apparatus": "digital-only",
+    "protocol": "exact-silence",
+    "results": {
+      "quantity": "mismatches",
+      "unit": "count",
+      "value": 0
+    },
+    "recovery": "unchanged",
+    "evidence": "docs/specs/audio-quality/evidence.md#offline-analysis"
+  },
+  {
+    "schema": "ae7.quality-evidence.v1",
+    "task": "Q02",
+    "id": 2,
+    "at": "2027-01-01T03:13:05Z",
+    "supersedes": null,
+    "claim": "energy-v1",
+    "class": "fixture",
+    "status": "passed",
+    "reason": null,
+    "build": {
+      "component": "cli",
+      "revision": "d7a00784384ef3aaf0ce1d065139ca5f225c407c",
+      "inputs": "6f1b263a32d7911c819f5aab41a814ac755c620fafcd2cceb3d67a702980e2e8",
+      "dirty": true,
+      "binary": "716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8",
+      "archive": "8f28e70d89c57f987c6808730f45899c08cad81a7f2db73f804f2558a20f1778",
+      "toolchain": "blood-0.0.29-clang-19.1.1-generic",
+      "alsa": "1.2.11"
+    },
+    "environment": "linux-amd64-device-free",
+    "stimulus": {
+      "generator": "energy-v1",
+      "rights": "original-MIT",
+      "slots": [
+        "FL",
+        "FR"
+      ],
+      "rate_hz": 96000,
+      "format": "S32_LE",
+      "frames": 960000
+    },
+    "path": "analyze-pcm-v1",
+    "apparatus": "digital-only",
+    "protocol": "python-integer-limbs",
+    "results": {
+      "quantity": "mismatches",
+      "unit": "count",
+      "value": 0
+    },
+    "recovery": "unchanged",
+    "evidence": "docs/specs/audio-quality/evidence.md#offline-analysis"
+  }
+]

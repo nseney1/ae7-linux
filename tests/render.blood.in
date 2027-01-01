@@ -1,0 +1,124 @@
+// Disposable, synthetic-only reference. No operation names a file destination.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct FixtureNode {
+    id: str
+    input: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct FixturePlan {
+    schema: str
+    rate_hz: u64
+    format: str
+    frames: u64
+    channels: Vec<str>
+    nodes: Vec<FixtureNode>
+    tail: str
+    destination: str
+}
+
+priv fn parse_fixture(raw: str) -> FixturePlan fails { Error } {
+    if raw.len() > 1024 { fail Error { message: "invalid plan" } }
+    let spec = std.json.decode<FixturePlan>(raw) catch {
+        std.json.Bad { .. } => fail Error { message: "invalid plan" }
+    }
+    if spec.schema != "ae7.render.fixture.v1" || spec.tail != "aligned" || spec.destination != "memory" ||
+       spec.channels.len() != 2 || spec.channels[0] != "FL" || spec.channels[1] != "FR" {
+        fail Error { message: "invalid plan" }
+    }
+    // Only the empty and explicit identity graphs are executable.
+    if spec.nodes.len() > 1 || (spec.nodes.len() == 1 &&
+       (spec.nodes[0].id != "bypass" || spec.nodes[0].input != "source")) {
+        fail Error { message: "unsupported graph" }
+    }
+    spec
+}
+
+// Restore the sign-extended source representation without floating point.
+priv fn bypass(source: Program, cancel: i32) -> Vec<u8> needs { Interrupt } fails { Error } {
+    let narrow = source.source_format == "S16_LE"
+    let divisor: i64 = if source.source_format == "S24_IN32_LE" { 256 } else { 1 }
+    let stride: u64 = if narrow { 4 } else { 8 }
+    let output = Vec.with_capacity<u8>(source.frames * stride)
+    for index in 0..(source.frames * 2) {
+        if index % 8192 == 0 { check_cancel(cancel)? }
+        if narrow {
+            let x = source.narrow[index].to_i64()
+            output.push_u16_le((if x < 0 { x + 65536 } else { x }).to_u16())
+        } else {
+            let wide = source.wide[index].to_i64()
+            if wide % divisor != 0 { fail Error { message: "misaligned sample" } }
+            let x = wide / divisor
+            output.push_u32_le((if x < 0 { x + 4294967296 } else { x }).to_u32())
+        }
+    }
+    output
+}
+
+// Geometry only. Never allocate a convolution, emit samples or select a sink.
+priv fn extent(args: [str]) -> str fails { Error } {
+    let rate = std.num.parse_u64(args[1]) ?? 0
+    let n = std.num.parse_u64(args[2]) ?? 0
+    let taps = std.num.parse_u64(args[3]) ?? 0
+    let policy = args[4]
+    if (rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000) ||
+       "$rate" != args[1] || "$n" != args[2] || "$taps" != args[3] ||
+       n == 0 || n > rate * 10 || taps == 0 || taps > 65537 ||
+       (policy != "reference" && policy != "full" && policy != "aligned") {
+        fail Error { message: "invalid extent" }
+    }
+    let tail = taps - 1
+    let full = n + tail
+    if policy == "aligned" {
+        if tail % 2 != 0 { fail Error { message: "fractional crop" } }
+        return "full $full start ${tail / 2} kept $n\n"
+    }
+    if policy == "full" && full > rate * 10 { fail Error { message: "output limit" } }
+    "full $full start 0 kept $full\n"
+}
+
+priv fn fixture_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt, std.sys.Stdio }
+    fails { Error, std.sys.IoError } {
+    if args.len() == 5 && args[0] == "extent" { return extent(args)? }
+    if args.len() != 3 || args[0] != "compare" { fail Error { message: "invalid fixture" } }
+    let spec = parse_fixture(args[1])?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let input = ["analyze", "pcm", "source", "${spec.rate_hz}", spec.format.clone(), "${spec.frames}"]
+    let source = analysis_source(input, token.fd)?
+    let frozen = bypass(source, token.fd)?
+    std.sys.Stdio.write_out("frozen\n")?
+    let oracle = std.sys.Stdio.read_all_bytes(frozen.len())?
+    check_cancel(token.fd)?
+    // Require identical settings bytes and the original source. A matching
+    // peak or timestamp would miss a one-unit change in the final frame.
+    if args[1] != args[2] { fail Error { message: "plan changed" } }
+    verify_program(source) catch {
+        Error { .. } => fail Error { message: "source changed" }
+    }
+    if std.bytes.common_prefix_len(oracle, frozen) != frozen.len() {
+        fail Error { message: "byte mismatch" }
+    }
+    check_cancel(token.fd)?
+    "equal ${frozen.len()}\n"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        try {
+            std.sys.Stdio.write_out(fixture_trial(std.os.args())?)?
+            0
+        } catch {
+            Error { message } => {
+                std.sys.Stdio.eprintln(message)
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("fixture I/O failed")
+                1
+            },
+        }
+    }
+}

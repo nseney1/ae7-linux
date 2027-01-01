@@ -32,7 +32,7 @@ For example, search for `loudness`, inspect `dynamics-high-rate`, then look up i
 | [restoration.jsonl](restoration.jsonl) | `restoration-speech`, `restoration-adaptive`, `restoration-echo`, `restoration-repair` | [Capture and repair](../audio/restoration.md) |
 | [engineering.jsonl](engineering.jsonl) | `engineering-latency`, `engineering-workers`, `engineering-arithmetic`, `engineering-markers`, `engineering-convolution`, `engineering-privacy`, `engineering-delivery` | [Engineering](../audio/engineering.md) |
 | [reviews.jsonl](reviews.jsonl) | `reviews-m4`, `reviews-completeness`, `reviews-algorithms`, `reviews-threading`, `reviews-safety-runtime`, `reviews-safety-release`, `reviews-aegis` | [Evidence and review map](../audio/evidence.md) |
-| [quality.jsonl](quality.jsonl) | `quality-metering`, `quality-integer`, `quality-filters`, `quality-immersive`, `quality-codecs`, `quality-graphs`, `quality-delivery` | [Research for the next session](../specs/audio-quality/research.md) |
+| [quality.jsonl](quality.jsonl) | `quality-metering`, `quality-integer`, `quality-filters`, `quality-immersive`, `quality-codecs`, `quality-graphs`, `quality-delivery` | [Audio quality research](../specs/audio-quality/research.md) |
 
 The [review](../specs/review.md) and [task register](../specs/tasks.md) map maintainability M1–M6, correctness C1–C7, defensive security S1–S6 and performance F1–F6 to T01–T20. Each original finding has an ID such as `reviews-c3` and tags for the associated tasks. Additional records cover the completeness pass, CPU, algorithms, workers, runtime and release safety, private measurements, kernel evidence and the governance audit. Review records preserve the reason for a check. Consult the [compatibility matrix](../compatibility.md) and [dated performance results](../performance.md) for tested scope.
 
@@ -74,7 +74,7 @@ Read [sources.jsonl](sources.jsonl) first, then the topic files. Each UTF-8 line
 | `project` | Local implementation, observation or review requirement. Only the stated fixture, build or route carries its evidence. |
 | `proposal` | A suggested design, bound or future test requiring its own verification. |
 
-The development supplement covers proposed processing, metering and release evidence. Its records have the `quality-` prefix. Use `python3 -B tools/corpus.py search Q17` to find the proposed release gate. Search `python3 -B tools/corpus.py search quality-` and read each limit with its claim. These topics stay in the checkout. A citation in the supplement cannot replace one required by an installed guide.
+The development supplement covers the [offline analyzer](../commands.md#offline-analysis), [non-shipping experiments](../specs/audio-quality/evidence.md#experimental-results) and release proposals. Its records have the `quality-` prefix. Use `python3 -B tools/corpus.py search Q17` to find the proposed release gate. Search `python3 -B tools/corpus.py search quality-` and read each limit with its claim. These topics stay in the checkout. A citation in the supplement cannot replace one required by an installed guide.
 
 The research snapshot was assembled on 2027-01-01 UTC. The source timestamp records consultation. A publisher abstract, public scope statement or catalog entry supports only what it discloses. A preprint entry describes the version consulted. Publication status, standard editions, errata, links and implementations may change. This selection covers practical audio work and recent research leads. It makes no ranking of all current systems.
 

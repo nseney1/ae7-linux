@@ -1,0 +1,210 @@
+"""Q09. Synthetic linked gain, lookahead and refusal checks, no live path."""
+import json
+import math
+from fractions import Fraction
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+
+from peaks import FACTORS, convolution
+from peak_reference import peak_interval
+from quality_build import build
+
+
+def check_ceiling(words, ceiling, measured):
+    """Negative controls only. No measured allowance exists for protection."""
+    if max(map(abs, words))/32768 > ceiling:
+        raise ValueError("integer overshoot")
+    if max(measured["peak"], measured["right_peak"]) > ceiling:
+        raise ValueError("reconstructed overshoot")
+    # Separately challenge the measured finite filter with an ideal model.
+    # Even a narrow interval cannot qualify a protective allowance.
+    bounds = [peak_interval(words[i::2], 16) for i in (0, 1)]
+    if max(lo for lo, _ in bounds) > ceiling:
+        raise ValueError("ideal overshoot")
+    if max(hi for _, hi in bounds) > ceiling:
+        raise ValueError("unresolved ideal peak")
+    raise ValueError("unqualified allowance")
+
+
+class Dynamics(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name)
+        cls.binary = build(cls.root, "dynamics")
+        for name in ("export", "peaks"):
+            base = cls.root / name
+            base.mkdir()
+            setattr(cls, name, build(base, name))
+
+    def quantize(self, mode, values):
+        result = subprocess.run([self.export, mode, *map(str, values)], cwd=self.root, env={},
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        return list(map(int, result.stdout.split()))
+
+    def measure(self, words, rate=48000):
+        source = self.root / "final"
+        raw = struct.pack(f"<{len(words)}h", *words)
+        source.write_bytes(raw)
+        r = subprocess.run([self.peaks, "analyze", "pcm", source, str(rate), "S16_LE",
+                            str(len(words)//2)], cwd=self.root, env={},
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        self.assertEqual(source.read_bytes(), raw)
+        row = json.loads(r.stdout)
+        self.assertIs(row["qualified"], False)
+        self.assertEqual(row["factor"], FACTORS[rate])
+        for i, field in enumerate(("peak", "right_peak")):
+            ref = convolution([x << 16 for x in words[i::2]], FACTORS[rate])
+            self.assertAlmostEqual(row[field], max(map(abs, ref)), delta=1e-11)
+        return row
+
+    def trial(self, samples, settings=("compress", -20, 4, 6, 0, 0, 0), error=""):
+        flat = [x for pair in samples for x in pair]
+        result = subprocess.run([self.binary, *map(str, settings), *map(str, flat)],
+                                cwd=self.root, env={}, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual((result.returncode, result.stderr), (int(bool(error)), error))
+        if error:
+            self.assertEqual(result.stdout, "")
+            return
+        rows = json.loads(result.stdout)
+        self.assertEqual(len(rows), 4*len(samples))
+        return [rows[n:n+4] for n in range(0, len(rows), 4)]
+
+    def test_linked_transient(self):
+        control = (.01, -.02)
+        peak = (10**(-8/20), -.02)
+        rows = self.trial([control, peak, control])
+        self.assertAlmostEqual(rows[1][0], -9, delta=1e-10)
+        for i in range(2):
+            self.assertAlmostEqual(rows[1][i+1], peak[i]*10**(-9/20), delta=1e-12)
+        self.assertEqual(rows[0][1:3], list(control))
+        self.assertEqual(rows[2], rows[0])
+
+    def test_knee_and_fixed_attenuation(self):
+        levels = [-23, -20, -17, -8]
+        samples = [(0, -10**(x/20)) for x in levels]
+        for width, expected in ((0, [0, 0, -2.25, -9]), (6, [0, -.5625, -2.25, -9])):
+            out = self.trial(samples, ("compress", -20, 4, width, 0, 0, 0))
+            for row, gain in zip(out, expected):
+                self.assertAlmostEqual(row[0], gain, delta=1e-10)
+        for db in (-6, 0):
+            for row, pair in zip(self.trial(samples, ("fixed", db, 1, 0, 0, 0, 0)), samples):
+                self.assertEqual(row[0], db)
+                self.assertAlmostEqual(row[2], pair[1] * 10**(db/20), delta=1e-12)
+
+    def test_attack_release_and_partial_block(self):
+        samples = [(0, 0)]*31 + [(0, -1)]*19 + [(0, 0)]*72
+        samples += [(.8*math.sin(i*math.tau/600), -.01) for i in range(601)]
+        rows = self.trial(samples, ("compress", -18, 3, 0, .001, .01, 0))
+        gain = worst = 0.
+        for (left, right), row in zip(samples, rows):
+            peak = max(abs(left), abs(right))
+            target = -2/3 * max(0, 20*math.log10(peak)+18) if peak else 0
+            tau = .001 if target < gain else .01
+            gain += -math.expm1(-1/(48000*tau)) * (target-gain)
+            worst = max(worst, abs(row[0] - gain))
+            for actual, dry in zip(row[1:3], (left, right)):
+                self.assertAlmostEqual(actual, dry*10**(gain/20), delta=1e-12)
+        self.assertLess(worst, 1e-10)
+        print(f"Q09, {len(rows)} frames, maximum gain difference {worst:.6g} dB")
+
+    def test_inclusive_lookahead(self):
+        samples = [(0., i/1024) for i in range(257)] + [(-1., 0.)]*2
+        samples += [(0., -i/1024) for i in reversed(range(257))] + [(0., 0.), (.75, 0.)]
+        for delay in (0, 1, 32, 480):
+            out = self.trial(samples, ("compress", -12, 1, 0, 0, 0, delay))
+            for n, row in enumerate(out):
+                self.assertEqual(row[1:3], list(samples[n]))
+                expected = max(abs(x) for pair in samples[n:n+delay+1] for x in pair)
+                self.assertEqual(row[3], expected)
+
+    def test_no_gain_or_automatic_target(self):
+        for config in (("fixed", 1, 1, 0, 0, 0, 0), ("compress", -20, .5, 6, 0, 0, 0),
+                       ("compress", -20, 4, -1, 0, 0, 0), ("compress", -20, 4, 6, -1, 0, 0),
+                       ("compress", -20, 4, 6, 0, -1, 0), ("compress", -20, 4, 6, 0, 0, 481),
+                       ("compress", "NaN", 4, 6, 0, 0, 0), ("compress", -20, "inf", 6, 0, 0, 0)):
+            self.trial([(0., 0.)], config, "settings\n")
+        self.trial([(.5, 0.)], ("normalize", -23, -30, 0, 0, 0, 0), "normalization unavailable\n")
+        self.trial([(0., 0.)], ("normalize", -23, -40, 0, 0, 0, 0), "normalization unavailable\n")
+        self.trial([(1.1, 0)], error="sample\n")
+        self.trial([], error="shape\n")
+
+    def test_negative_ceiling_controls(self):
+        # Only Q10's in-memory rounding operation. Never enter file export.
+        for signal, ceiling, refusal in (
+                ([(.5, 0.)], .6, "unqualified allowance"),
+                ([(1000.6/32768, 0.)], 1000.8/32768, "integer overshoot"),
+                ([(0., .5), (0., .5)], .55, "reconstructed overshoot")):
+            rows = self.trial(signal, ("compress", -12, 1, 0, 0, 0, 0))
+            values = [v*32768 for row in rows for v in row[1:3]]
+            self.assertLess(max(map(abs, values))/32768, ceiling)
+            words = self.quantize("round", values)
+            self.assertEqual(words, list(map(round, values)))
+            row = self.measure(words)
+            with self.assertRaisesRegex(ValueError, "^"+refusal+"$"):
+                check_ceiling(words, ceiling, row)
+
+    def test_finite_filter_miss(self):
+        # An independent ideal sinc model can disprove a proposed ceiling
+        # even when both the sample and the discrete FIR estimates fit.
+        half = [8192*(-1)**i for i in range(32)]
+        for channel, limit in (([16384, 16384], .635),
+                               ([16384, -16384], .539),
+                               (half[::-1] + half, .75)):
+            with self.subTest(length=len(channel), limit=limit):
+                estimate = max(map(abs, convolution([x << 16 for x in channel], 4)))
+                self.assertLess(estimate, limit)
+                for side in (0, 1):
+                    words = [0]*(2*len(channel))
+                    words[side::2] = channel
+                    row = self.measure(words)
+                    with self.assertRaisesRegex(ValueError, "^ideal overshoot$"):
+                        check_ceiling(words, limit, row)
+
+    def test_final_words(self):
+        # Unity at 48 kHz. Separately interpret each resulting integer
+        # fixture at each Q03 rate. No export sink or real-time chain.
+        half = [8192*(-1)**j for j in range(32)]
+        mirror = [(x, 0) for x in half[::-1]+half]
+        tie = Fraction(636610, 1000000)
+        self.assertLess(peak_interval([32767 << 7]*2, 24)[1], tie)
+        self.assertGreater(peak_interval([16384]*2, 16)[0], tie)
+        for mode, counts, expected, limit in (
+                ("round", [(0, 16383.5)]*2, [0, 16384]*2, tie),
+                ("round", [(16384, 0), (-16384, 0)], [16384, 0, -16384, 0], .539),
+                ("round", mirror, [x for pair in mirror for x in pair], .75),
+                ("tpdf", [(0, 0)]*2, [-1, 0, 0, 1], .5/32768)):
+            samples = [(l/32768, r/32768) for l, r in counts]
+            rows = self.trial(samples, ("fixed", 0, 1, 0, 0, 0, 0))
+            dry = [v*32768 for row in rows for v in row[1:3]]
+            self.assertEqual(dry, [v for pair in counts for v in pair])
+            words = self.quantize(mode, dry)
+            self.assertEqual(words, expected)
+            for rate in FACTORS:
+                with self.subTest(rate=rate, limit=limit):
+                    row = self.measure(words, rate)
+                    refusal = "ideal overshoot"
+                    if mode == "tpdf":
+                        refusal = "integer overshoot"
+                    elif limit == .539 and rate == 44100:
+                        refusal = "reconstructed overshoot"
+                    with self.assertRaisesRegex(ValueError, "^"+refusal+"$"):
+                        check_ceiling(words, limit, row)
+
+    def test_uncertain_peak(self):
+        # This rational lies inside the interval for the two-word pair.
+        words = [16384, 0, 16384, 0]
+        row = self.measure(words)
+        with self.assertRaisesRegex(ValueError, "^unresolved ideal peak$"):
+            check_ceiling(words, Fraction(63661978, 100000000), row)
+
+
+if __name__ == "__main__":
+    unittest.main()

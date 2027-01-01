@@ -1,0 +1,24 @@
+// Test-only synthetic fixtures. Canonical base 2^32 limbs, low word first.
+priv fn limbs(data: ChannelEnergy) -> str {
+    let carried = data.hi + (data.lo >> 32)
+    "${data.lo & 0xffffffff} ${carried & 0xffffffff} ${carried >> 32}\n"
+}
+
+priv fn synthetic(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    let token = cancellation()?
+    defer end_cancel(token)?
+    if args.len() != 6 || args[1] != "energy" { fail Error { message: "expected energy fixture" } }
+    let input = args.to_vec()
+    input[1] = "pcm"
+    let source = analysis_source(input, token.fd)?
+    let energy = stereo_energy(source, token.fd)?
+    "${limbs(energy.left)}${limbs(energy.right)}"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let .Ok(text) = try synthetic(std.os.args()) else { return 1 }
+        let .Ok(_) = try std.sys.Stdio.write_out(text) else { return 1 }
+        0
+    }
+}

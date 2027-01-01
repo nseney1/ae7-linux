@@ -1,6 +1,6 @@
 # Numerical contracts and optimization experiments
 
-All features here are proposed. Separate a mathematical reference, a production candidate and an independently implemented check. The [technical sources](research.md) explain the choices. Proposed tolerances below are **engineering gates for the experiment**. Card behavior, audible differences and standards conformance require separate evidence. Record any revised tolerance and its justification before collecting the next comparison.
+The [integer reference](#integer-reference) underlies the [offline analyzer](evidence.md#offline-analysis). The other methods are experimental. Separate a mathematical reference, a production candidate and an independently implemented check. The [technical sources](research.md) explain the choices. Proposed tolerances below are **engineering gates for the experiment**. Card behavior, audible differences and standards conformance require separate evidence. Record any revised tolerance and its justification before collecting the next comparison.
 
 ## Integer reference
 
@@ -12,7 +12,7 @@ For each channel count exact zero, `−S`, and `S−1` independently. With `M = 
 * `rms_dbfs = 10 log10(E / (N × S²))`. Use a square-wave full-scale reference. A unit-amplitude sampled sine containing complete cycles has RMS near −3.010300 dBFS under this convention.
 * If `E = 0`, return the explicit silence state and null dB values. Reject nonfinite intermediates. The positive limit is slightly below unit magnitude. Do not round a displayed dB result to decide whether a sample reached either endpoint.
 
-A single signed 32-bit minimum squares to `2^62`. At 960000 stereo frames the worst combined sum is `8854437155380584775680000`, requiring 83 unsigned bits. Proposed portable exact method for each channel, also bounded for the combined stereo count,
+A single signed 32-bit minimum squares to `2^62`. At 960000 stereo frames the worst combined sum is `8854437155380584775680000`, requiring 83 unsigned bits. The analyzer uses the following exact calculation separately for each channel. Both word sums would also fit for the combined stereo count.
 
 ```text
 u = unsigned magnitude of a widened signed source sample
@@ -82,6 +82,8 @@ Track the original sample peak and the per-channel reconstructed peak estimate a
 | 96000 | 2 | 192000 | 9600 | 38400 | 288000 |
 
 Use a documented finite interpolator with unit steady-state gain per phase. Retain ring state across all chunks, include endpoints, define zero extension on both sides of a finite file and flush the whole response. Do not count that padding toward loudness duration. Align reported time with the input including fractional group delay. Include the sample-grid phase in the evaluation. Test impulses at both ends, inverted polarities, long silence, DC, low-level tones, phase-offset near-Nyquist tones and a deliberately higher intersample peak. Compare every phase with direct convolution using the same taps and separately with a longer, higher-rate independent reference. State the valid band and exclude unqualified regions. Pass the applicable [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) vectors and tolerances before any standards claim.
+
+The [continuous reference and counterexamples](peak-budget.md#independent-continuous-model) bound an ideal sinc model for short synthetic vectors. The independent calculation includes extrema outside the first and last sample times. Its numerical width does not cover the finite filter’s reconstruction error. Keep the measured under-read and an unresolved threshold distinct from an approved allowance.
 
 ## Loudness and range
 

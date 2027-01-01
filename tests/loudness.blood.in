@@ -1,0 +1,198 @@
+// Non-shipping Q04 stereo experiment. Synthetic fixtures only.
+// ITU-R BS.1770-6 (December 2026) Annex 1 Tables 1 and 2 at 48 kHz.
+// https://www.itu.int/rec/R-REC-BS.1770-6-202612-I/en
+// Transposed direct form II, unity weight for each front channel.
+@derive(Copy)
+struct KState {
+    first: f64 = 0.0
+    second: f64 = 0.0
+    third: f64 = 0.0
+    fourth: f64 = 0.0
+}
+
+priv fn k_power(mut state: KState, input: f64, rate: u64) -> f64 {
+    if rate == 44100 {
+        // Bilinear remapping of both Table sections, calculated with
+        // 48-digit intermediates in loudness.py. Experimental coefficients.
+        let y = 1.5308803241355344 * input + state.first
+        state.first = -2.651351292867194 * input + 1.6639018004963193 * y + state.second
+        state.second = 1.1693440263289745 * input - 0.7127748580936344 * y
+        let z = 0.9995600666184937 * y + state.third
+        state.third = -1.9991201332369875 * y + 1.9891696777723498 * z + state.fourth
+        state.fourth = 0.9995600666184937 * y - 0.9891990399071315 * z
+        return z * z
+    }
+    let y = 1.53512485958697 * input + state.first
+    state.first = -2.69169618940638 * input + 1.69065929318241 * y + state.second
+    state.second = 1.19839281085285 * input - 0.73248077421585 * y
+    let z = y + state.third
+    state.third = -2.0 * y + 1.99004745483398 * z + state.fourth
+    state.fourth = y - 0.99007225036621 * z
+    z * z
+}
+
+@derive(std.Json)
+struct Reading {
+    value: Option<f64> = .None
+    reason: str = "too short"
+    absolute: u64 = 0
+    used: u64 = 0
+}
+
+@derive(std.Json)
+struct Segment {
+    scope: str = "BS.1770-6 stereo 48000 experiment"
+    stable_lra: bool = false
+    blocks: u64 = 0
+    short_blocks: u64 = 0
+    end_frame: u64 = 0
+    momentary: Reading = Reading {}
+    short_term: Reading = Reading {}
+    integrated: Reading = Reading {}
+    lra: Reading = Reading {}
+}
+
+priv fn latest(powers: [f64]) -> Reading {
+    if powers.is_empty() { return Reading {} }
+    let p = powers[powers.len() - 1]
+    if p == 0.0 { return Reading { reason: "silence" } }
+    Reading { value: .Some(-0.691 + 10.0 * p.log10()), reason: "" }
+}
+
+// EBU Tech 3342 v4 section 5 uses inclusive gates for range and
+// the nearest sorted index, ties up. Use complete windows only and
+// omit its suggested file padding. All segments are shorter than 60 s.
+// https://tech.ebu.ch/docs/tech/tech3342.pdf
+priv fn gated(powers: [f64], absolute: f64, spread: bool, exact: bool) -> Reading {
+    if powers.is_empty() { return Reading {} }
+    let result = Reading { reason: "below gate" }
+    let sum: f64 = 0.0
+    for p in powers {
+        // Power fixtures use exact integer inputs. Near-threshold filtered
+        // results need an independent resolution before assigning membership.
+        if !exact && (p - absolute).abs() <= absolute * 1e-8 {
+            return Reading { reason: "unresolved gate" }
+        }
+        if p > absolute || (spread && p == absolute) {
+            sum = sum + p
+            result.absolute = result.absolute + 1
+        }
+    }
+    if result.absolute == 0 { return result }
+    let divisor: f64 = if spread { 100.0 } else { 10.0 }
+    let relative = sum / (result.absolute.to_f64() * divisor)
+    let kept = Vec.with_capacity<f64>(result.absolute)
+    sum = 0.0
+    for p in powers {
+        if p < absolute || (!spread && p == absolute) { continue }
+        if !exact && (p - relative).abs() <= relative * 1e-8 {
+            return Reading { reason: "unresolved gate" }
+        }
+        if p > relative || (spread && p == relative) {
+            kept.push(p)
+            sum = sum + p
+        }
+    }
+    result.used = kept.len()
+    if spread && kept.len() < 2 {
+        result.reason = "insufficient windows"
+        return result
+    }
+    result.reason = ""
+    if spread {
+        kept.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+        let span = kept.len() - 1
+        let low = kept[(10 * span + 50) / 100]
+        let high = kept[(95 * span + 50) / 100]
+        result.value = .Some(10.0 * (high / low).log10())
+    } else {
+        result.value = .Some(-0.691 + 10.0 * (sum / kept.len().to_f64()).log10())
+    }
+    result
+}
+
+priv fn windows(hops: [f64], width: u64, hop_frames: u64) -> Vec<f64> {
+    let values = Vec.with_capacity<f64>(hops.len())
+    if hops.len() < width { return values }
+    for end in width..=hops.len() {
+        let sum: f64 = 0.0
+        for n in (end - width)..end { sum = sum + hops[n] }
+        values.push(sum / (width * hop_frames).to_f64())
+    }
+    values
+}
+
+priv fn meter_segment(input: Program, source_rate: u64, cancel: i32) -> Segment needs { Interrupt } fails { Error } {
+    // Attachment 2 to Annex 1, first approach. The Q07 aligned result
+    // excludes incomplete source hops even if its last sample rounds up.
+    let rate = std.num.min(source_rate, 48000)
+    let hop_frames = rate / 10
+    let converted = if source_rate > rate {
+        resample(input, source_rate, rate, cancel, true)?
+    } else {
+        Conversion { p: 1, q: 1, delay: 0, frames: input.frames, complete_hops: input.frames / hop_frames }
+    }
+    let count = converted.complete_hops
+    let hops = Vec.with_capacity<f64>(count)
+    let left = KState {}
+    let right = KState {}
+    for hop in 0..count {
+        check_cancel(cancel)?
+        let sum: f64 = 0.0
+        for n in 0..hop_frames {
+            let i = hop * hop_frames + n
+            let l = if source_rate > rate { converted.left[i] } else { input.narrow[2*i].to_f64() / 32768.0 }
+            let r = if source_rate > rate { converted.right[i] } else { input.narrow[2*i + 1].to_f64() / 32768.0 }
+            sum = sum + k_power(mut left, l, rate) + k_power(mut right, r, rate)
+        }
+        if !sum.is_finite() { fail Error { message: "nonfinite energy" } }
+        hops.push(sum)
+    }
+    let blocks = windows(hops, 4, hop_frames)
+    let long = windows(hops, 30, hop_frames)
+    // -0.691 + 10 log10(power) = -70 LKFS.
+    let absolute: f64 = 1.1724653045822964e-7
+    let scope = if source_rate > rate { "BS.1770-6 stereo $source_rate to 48000 Q07 experiment" }
+                else { "BS.1770-6 stereo $rate experiment" }
+    Segment { scope, blocks: blocks.len(), short_blocks: long.len(),
+              end_frame: if blocks.is_empty() { 0 } else { count * hop_frames },
+              momentary: latest(blocks), short_term: latest(long),
+              integrated: gated(blocks, absolute, false, false), lra: gated(long, absolute, true, false) }
+}
+
+priv fn segment(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() == 3 && args[0] == "grid" {
+        let rate = std.num.parse_u64(args[1]) ?? 0
+        let frames = std.num.parse_u64(args[2]) ?? 0
+        if (rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000) ||
+           frames == 0 || frames > rate * 10 { fail Error { message: "invalid grid" } }
+        let hop_frames = std.num.min(rate, 48000) / 10
+        let powers = Vec.filled<f64>(frames * 10 / rate, 0.0)
+        return "[${windows(powers, 4, hop_frames).len()},${windows(powers, 30, hop_frames).len()}]\n"
+    }
+    if args.len() >= 2 && args.len() <= 98 && args[0] == "gates" {
+        let powers = Vec.new<f64>()
+        for arg in args[1..] {
+            let p = std.num.parse_u64(arg) ?? 0
+            if p == 0 || p > 1000000 { fail Error { message: "invalid power" } }
+            powers.push(p.to_f64())
+        }
+        return std.json.encode(Segment { integrated: gated(powers, 10.0, false, true),
+                                         lra: gated(powers, 10.0, true, true) })
+    }
+    if args.len() != 6 || args[4] != "S16_LE" {
+        fail Error { message: "expected stereo synthetic S16_LE" }
+    }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let input = analysis_source(args, token.fd)?
+    std.json.encode(meter_segment(input, fixture_rate(args[3])?, token.fd)?)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let .Ok(text) = try segment(std.os.args()) else { return 1 }
+        let .Ok(_) = try std.sys.Stdio.write_out(text) else { return 1 }
+        0
+    }
+}

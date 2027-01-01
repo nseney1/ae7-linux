@@ -1,0 +1,105 @@
+// Experimental Blackman-windowed sinc, 16 input frames on each side.
+// The zero phase is cardinal exactly. All phases have unit DC response.
+priv fn reconstruction(factor: u64) -> Vec<f64> {
+    let delay = 16 * factor
+    let taps = Vec.filled<f64>(2 * delay + 1, 0.0)
+    taps[delay] = 1.0
+    for phase in 1..factor {
+        let sum = 0.0
+        for j in 0..32 {
+            let i = j * factor + phase
+            let x = (i.to_f64() - delay.to_f64()) * std.f64.TAU / (2.0 * factor.to_f64())
+            let h = x.sin() / x * (0.42 + 0.5 * (x / 16.0).cos() + 0.08 * (x / 8.0).cos())
+            taps[i] = h
+            sum = sum + h
+        }
+        for j in 0..32 {
+            let i = j * factor + phase
+            taps[i] = taps[i] / sum
+        }
+    }
+    taps
+}
+
+@derive(std.Json)
+struct Reconstruction {
+    factor: u64
+    delay: u64
+    qualified: bool = false
+    sample_peak: f64 = 0.0
+    right_sample_peak: f64 = 0.0
+    peak: f64 = 0.0
+    right_peak: f64 = 0.0
+    index: Option<i64> = .None
+    right_index: Option<i64> = .None
+    dbtp: Option<f64> = .None
+    right_dbtp: Option<f64> = .None
+    left: Vec<f64> = []
+    right: Vec<f64> = []
+}
+
+priv fn reconstruct(source: Program, factor: u64) -> Reconstruction {
+    let taps = reconstruction(factor)
+    let out = Reconstruction { factor, delay: 16 * factor }
+    let history = Vec.filled<f64>(66, 0.0)
+    for n in 0..(source.frames + 32) {
+        let head = n % 33
+        for side in 0..2 {
+            let sample = 2 * n + side
+            // The shared reader has already shifted validated 24-bit words.
+            history[2 * head + side] = if n >= source.frames { 0.0 }
+                else if source.source_format == "S16_LE" { source.narrow[sample].to_f64() / 32768.0 }
+                else { source.wide[sample].to_f64() / 2147483648.0 }
+        }
+        for phase in 0..factor {
+            if n == source.frames + 31 && phase != 0 { break }
+            let l = 0.0
+            let r = 0.0
+            let length: u64 = if phase == 0 { 33 } else { 32 }
+            for k in 0..length {
+                let h = taps[k * factor + phase]
+                let i = 2 * ((head + 33 - k) % 33)
+                l = l + h * history[i]
+                r = r + h * history[i + 1]
+            }
+            if phase == 0 {
+                out.sample_peak = std.num.max(out.sample_peak, l.abs())
+                out.right_sample_peak = std.num.max(out.right_sample_peak, r.abs())
+            }
+            let index = (n * factor + phase).to_i64() - out.delay.to_i64()
+            if l.abs() > out.peak {
+                out.peak = l.abs()
+                out.index = .Some(index)
+            }
+            if r.abs() > out.right_peak {
+                out.right_peak = r.abs()
+                out.right_index = .Some(index)
+            }
+            // Only tiny synthetic fixtures require a full convolution trace.
+            if source.frames <= 128 {
+                out.left.push(l)
+                out.right.push(r)
+            }
+        }
+    }
+    if out.peak > 0.0 { out.dbtp = .Some(20.0 * out.peak.log10()) }
+    if out.right_peak > 0.0 { out.right_dbtp = .Some(20.0 * out.right_peak.log10()) }
+    out
+}
+
+priv fn peak_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let p = analysis_source(args, token.fd)?
+    if p.frames > 8193 { fail Error { message: "fixture range" } }
+    let factor: u64 = match args[3] { "44100" => 8, "96000" => 2, _ => 4 }
+    std.json.encode(reconstruct(p, factor))
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let .Ok(line) = try peak_trial(std.os.args()) else { return 1 }
+        let .Ok(_) = try std.sys.Stdio.write_out("$line\n") else { return 1 }
+        0
+    }
+}

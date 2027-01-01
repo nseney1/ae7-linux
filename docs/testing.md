@@ -1,6 +1,21 @@
 # Checking an AE-7 on Linux
 
-Start with the card and the ALSA mixer. The first two steps work without a desktop sound server. Use a terminal with normal access to the sound device. The inspection commands below never start audio playback or capture. No checkout is needed. Review results locally because listings can include unrelated devices and application names.
+Use [offline analysis](#offline-analysis) to inspect a file without sound hardware. For a hardware check start with the card and the ALSA mixer. The first two read-only steps work without a desktop sound server. Use a terminal with normal access to the sound device. The inspection commands below never start audio playback or capture. No checkout is needed. Review results locally because listings can include unrelated devices and application names.
+
+## Offline analysis
+
+For a local `example.raw` containing exactly eight zero bytes, run
+
+```sh
+ae7 analyze pcm example.raw 48000 S16_LE 2
+```
+
+Expect one `ae7.analysis.v1` JSON line with two frames. Both `FL` and `FR` should show `zeros` of 2, zero endpoint counts, `peak_abs` of 0, `state` of `silence` and `null` for both dB fields. Use the [command reference](commands.md#offline-analysis) to interpret other results. Analysis has no playback, gain, review or file output mode. It requires no device permissions or desktop session.
+
+* Use a stable regular file on a trusted local filesystem. The CLI rejects a final symlink. A regular file can still reside on a network mount, where reads may stall. Keep remote and untrusted storage out of this check.
+* Confirm the [layout](audio/signal.md#formats) independently. Size must match the declaration exactly. Check the sign extension of every 24-bit word. A pattern matching an aligned IEC 61937 preamble causes refusal even if those bytes occurred by chance in PCM. A successful read cannot identify a mislabeled source.
+* The result covers the bytes read into memory. The reader checks for changes during input, but matching metadata cannot prove content equality. A later playback request needs its own fresh review and permission.
+* The CLI omits the path and samples from its reports. Command history and process listings can still contain the path. Keep both the invocation and summary private. After cancellation, a broken pipe or `ae7: output failed`, discard stdout even if it looks complete.
 
 ## Native CLI
 
@@ -167,6 +182,8 @@ A later request can append `--expect FILE --apply` in place of the save option. 
 ### Automated and isolation checks
 
 Run `make test` and `make lint` without hardware. The Linux fixture redirects sysfs and sound-device operations at the OS boundary. The PCM transfer tests replace libasound stream calls in the test process only. The public CLI tests pass real fixture output to both kernel checker programs. The checker suites also use targeted text inputs. They can pass while the stock driver exhibits the defects.
+
+Use synthetic files for offline analysis checks. Compare the public summary with independent integer counts and high-precision logarithms. Verify [exact energy](audio/engineering.md#arithmetic) separately with the test executable. A device-free trace must reject even attempted sound device access, service connections, child execution and unexpected writes. Keep this check separate from the read-only status trace, which requires a control open.
 
 On a host with normal ALSA read access, `make isolation` checks the linked libraries and negative desktop connection when wpctl is available. It separately traces `status --watch 100` and `status --levels --watch 100` with a private home and runtime directory. It rejects unrelated or writable device opens, locks, mixer changes, subprocesses and network calls. Only the levels watch may read TLVs on the verified control descriptor. This check requires a converted playback level. See the [measured counts](compatibility.md#read-only-diagnostics). An installation without desktop audio packages remains a separate test.
 

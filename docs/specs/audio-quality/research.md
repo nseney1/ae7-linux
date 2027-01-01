@@ -2,7 +2,7 @@
 
 **Research cut, 2027-01-01 UTC.** Read this with the [user guide](../../audio/README.md). The [source registry](../../corpus/sources.jsonl) stores publication details, source type, original URL and consultation time. The [development topics](../../corpus/quality.jsonl) connect the findings to proposed work. Use `python3 -B tools/corpus.py search quality-` or look up a specific ID. No software, model, recording, measurement asset or reference audio was downloaded for these specifications.
 
-A standard defines a method within a stated scope. A paper or a preprint describes an experiment. An abstract supports only the result it discloses. Project arithmetic and fixture runs answer narrower implementation questions. None establishes the response of the listener’s device. Each topic below ends with an engineering decision or an experiment that could change it.
+A standard defines a method within a stated scope. A paper or a preprint describes an experiment. An abstract supports only the result it discloses. Project arithmetic and fixture runs answer narrower implementation questions. None establishes the response of the listener’s device. Each topic below ends with an engineering decision or an experiment that could change it. See the [implementation source checks](evidence.md#source-checks) for the editions and limits applied to these experiments.
 
 ## Metering
 

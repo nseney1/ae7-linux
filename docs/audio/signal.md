@@ -23,15 +23,17 @@ The table describes data sizes. The CLI exercises these four rates on fixtures. 
 
 ## Formats
 
-The current `pcm play` command expects a finite **headerless stereo** stream, interleaved left then right. The rate, format and exact frame count come from the caller. Give it only independently identified raw audio. Renaming a WAV or compressed file cannot turn it into raw PCM. A matching file size alone cannot identify the contents.
+Both `analyze pcm` and `pcm play` expect a finite **headerless stereo** stream, interleaved left then right. The rate, format and exact frame count come from the caller. Give them only independently identified raw audio. Renaming a WAV or compressed file cannot turn it into raw PCM. A matching file size alone cannot identify the contents.
 
-| Source label | Signed little-endian representation | Hardware request |
+| Source label | Signed little-endian representation | Hardware request for playback only |
 | --- | --- | --- |
 | `S16_LE` | Two bytes per sample | S16_LE |
 | `S24_IN32_LE` | Signed 24-bit value in the low bits of a sign-extended four-byte word | Multiply by 256 in a wider integer, then use S32_LE |
 | `S32_LE` | Full signed four-byte sample | S32_LE |
 
-For example, source value −1 in the middle row has input bytes `ff ff ff ff` and output bytes `00 ff ff ff`. The scale preserves its fraction of full scale. Packed three-byte PCM and an ALSA `S24_LE` probe have distinct contracts. [ALSA’s PCM guide](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm.html) distinguishes storage space from significant bits. A device can accept a 32-bit container while only some bits influence its analog output. A successful setup can establish the negotiated layout. Converter noise, distortion and effective resolution need measurements.
+For example, source value −1 in the middle row has input bytes `ff ff ff ff` and playback bytes `00 ff ff ff`. The scale preserves its fraction of full scale. [Offline analysis](../testing.md#offline-analysis) uses the original integer units. If that is the only nonzero sample in the channel, its `peak_abs` is 1. The most negative 24-bit value has magnitude 8388608. A positive full-scale sample is 8388607.
+
+Packed three-byte PCM and an ALSA `S24_LE` probe have distinct contracts. [ALSA’s PCM guide](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm.html) distinguishes storage space from significant bits. A device can accept a 32-bit container while only some bits influence its analog output. A successful setup can establish the negotiated layout. Converter noise, distortion and effective resolution need measurements.
 
 ## Precision
 

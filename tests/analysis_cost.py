@@ -1,0 +1,197 @@
+"""Paired costs for serial file analysis and validation on the same synthetic PCM."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import resource
+import signal
+from statistics import median
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+BUILD = Path(__file__).resolve().parents[1] / "build"
+# Hz, precision, frames, spacing of (-S, S-1) impulses (0 for silence).
+CASES = {"startup": (0, 0, 0, 0), "one": (44100, 16, 1, 1),
+         "tail": (88200, 32, 4097, 4096), "second": (48000, 24, 48000, 2),
+         "silence": (96000, 32, 960000, 0), "full": (96000, 32, 960000, 1)}
+
+
+def measure(root, source, binary, args, expected):
+    """Time only the process. Collect CPU for all child threads and Linux VmHWM."""
+    profile = root / "profile"
+    profile.write_bytes(b"")
+    env = dict(LD_PRELOAD=str(BUILD / "pcm.so"), AE7_CASE="", AE7_PROFILE="profile",
+               AE7_PCM_LOG="streams", ALSA_CONFIG_PATH="/no/system/config")
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    start = time.perf_counter_ns()
+    result = subprocess.run([binary, *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=5)
+    wall = (time.perf_counter_ns() - start) / 1e6
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if (root / "source").read_bytes() != source:
+        raise ValueError("source bytes changed")
+    if result.returncode or result.stderr or (expected is not None and result.stdout != expected):
+        raise ValueError("unexpected command result")
+    fields = list(map(int, profile.read_bytes().split()))
+    if len(fields) != 7 or fields[0] <= 0 or any(fields[1:]) or (root / "streams").exists():
+        raise ValueError("missing profile or unexpected I/O")
+    user = (after.ru_utime - before.ru_utime) * 1000
+    system = (after.ru_stime - before.ru_stime) * 1000
+    return result.stdout, dict(wall_ms=wall, cpu_ms=user + system, user_ms=user, system_ms=system,
+                               peak_kib=fields[0], minor_faults=after.ru_minflt - before.ru_minflt,
+                               major_faults=after.ru_majflt - before.ru_majflt,
+                               voluntary=after.ru_nvcsw - before.ru_nvcsw,
+                               involuntary=after.ru_nivcsw - before.ru_nivcsw)
+
+
+def prepare(name):
+    rate, bits, frames, spacing = CASES[name]
+    if name == "startup":
+        return b"", ["--version"], None
+    scale = 1 << (bits - 1)
+    impulse = struct.pack("<hh" if bits == 16 else "<ii", -scale, scale - 1)
+    if spacing:
+        period = impulse + bytes((spacing - 1) * len(impulse))
+        source = (period * math.ceil(frames / spacing))[:frames * len(impulse)]
+    else:
+        source = bytes(frames * len(impulse))
+    fmt = {16: "S16_LE", 24: "S24_IN32_LE", 32: "S32_LE"}[bits]
+    peak = (scale * (256 if bits == 24 else 1)) if spacing else 0
+    return source, ["analyze", "pcm", "source", str(rate), fmt, str(frames)], f"{frames} {peak}\n".encode()
+
+
+def verify_summary(name, data, fmt):
+    """Check the first line against the stimulus. All later lines must match it exactly."""
+    rate, bits, frames, spacing = CASES[name]
+    active = math.ceil(frames / spacing) if spacing else 0
+    scale = 1 << (bits - 1)
+    result = json.loads(data)
+    expected = dict(schema="ae7.analysis.v1", frames=frames, rate_hz=rate, format=fmt, channels=[])
+    for index, slot in enumerate(("FL", "FR")):
+        peak = scale - index if active else 0
+        channel = dict(slot=slot, state="signal" if active else "silence", zeros=frames - active,
+                       positive_full_scale=active * index, negative_full_scale=active * (1 - index),
+                       peak_abs=peak, peak_dbfs=None, rms_dbfs=None)
+        if active:
+            level = 20 * math.log10(peak / scale)
+            for key, target in (("peak_dbfs", level), ("rms_dbfs", level + 10 * math.log10(active / frames))):
+                value = result["channels"][index][key]
+                if type(value) not in (int, float) or not abs(target - value) <= 1e-6:
+                    raise ValueError("incorrect level")
+                channel[key] = value
+        expected["channels"].append(channel)
+    if result != expected or len(data) > 4096 or data.count(b"\n") != 1 or not data.endswith(b"\n"):
+        raise ValueError("incorrect analysis summary")
+
+
+def compare(root, executables, name, runs):
+    source, args, check = prepare(name)
+    (root / "source").write_bytes(source)
+    expected = {"validate": check, "analyze": None}
+    if name != "startup":
+        # Both paths must handle revocation. Inject it outside the timed pairs.
+        for fault in ("interrupt", "emit"):
+            env = dict(LD_PRELOAD=str(BUILD / "analysis_io.so"), ANALYSIS_FAULT=fault)
+            for _, binary in executables:
+                result = subprocess.run([binary, *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=5)
+                failure = (1, b"ae7: canceled by signal 2\n") if fault == "interrupt" else (-signal.SIGINT, b"")
+                if (result.returncode, result.stderr) != failure:
+                    raise ValueError("interruption was not handled")
+                if result.stdout or (root / "source").read_bytes() != source:
+                    raise ValueError("unexpected side effect at interruption")
+    pairs = []
+    for i in range(runs + 2):
+        pair = {}
+        for key, binary in executables[::1 if i % 2 == 0 else -1]:
+            line, pair[key] = measure(root, source, binary, args, expected[key])
+            if expected[key] is None:
+                if name == "startup":
+                    if not line.startswith(b"ae7-linux ") or not line.endswith(b"\n"):
+                        raise ValueError("incorrect version")
+                    expected["analyze"] = line
+                else:
+                    verify_summary(name, line, args[4])
+                expected[key] = line
+        pairs.append(pair)
+    measured = pairs[2:]
+    row = dict(case=name, frames=CASES[name][2], source_bytes=len(source), pairs=runs,
+               warmup=pairs[:2], observations=measured)
+    for key, _ in executables:
+        summary = {k: median(p[key][k] for p in measured) for k in measured[0][key]}
+        elapsed = sorted(p[key]["wall_ms"] for p in measured)
+        summary["wall_p95_ms"] = elapsed[math.ceil(.95 * runs) - 1]
+        summary["wall_max_ms"] = elapsed[-1]
+        if runs >= 100:
+            summary["wall_p99_ms"] = elapsed[math.ceil(.99 * runs) - 1]
+        row[key] = summary
+    row["paired_delta"] = {k: median(p["analyze"][k] - p["validate"][k] for p in measured)
+                           for k in ("cpu_ms", "wall_ms", "peak_kib")}
+    return row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", type=int, default=30)
+    parser.add_argument("--case", choices=CASES, action="append")
+    options = parser.parse_args()
+    if options.runs % 2 or not 4 <= options.runs <= 100:
+        parser.error("expected an even number of runs from 4 to 100")
+    if os.path.lexists("/dev/snd") or os.geteuid() == 0:
+        parser.error("requires an ordinary account without /dev/snd")
+    from quality_build import build
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        programs = [("validate", build(root, "analysis_control")), ("analyze", BUILD / "ae7")]
+        hashes = {key: hashlib.sha256(exe.read_bytes()).hexdigest() for key, exe in programs}
+        info = dict(sha256=hashes, platform=platform.machine(), kernel=platform.release(),
+                    cpus=len(os.sched_getaffinity(0)), load_before=os.getloadavg(),
+                    clock=time.get_clock_info("perf_counter").implementation)
+        info["workloads"] = [compare(root, programs, case, options.runs) for case in options.case or CASES]
+        info["load_after"] = os.getloadavg()
+        print(json.dumps(info, allow_nan=False))
+
+
+class CostChecks(unittest.TestCase):
+    def test_identical_report_cannot_hide_changed_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = bytes.fromhex("0000004000000040")
+            (root / "source").write_bytes(source)
+            # A real child changes FL by one source unit and prints the same line.
+            child = ("from pathlib import Path\n"
+                     "Path('source').write_bytes(bytes.fromhex('ffffff3f00000040'))\n"
+                     "print('ok')")
+            with self.assertRaisesRegex(ValueError, "^source bytes changed$"):
+                measure(root, source, sys.executable, ["-B", "-c", child], b"ok\n")
+
+    def test_paired_tail(self):
+        result = subprocess.run([sys.executable, "-B", __file__, "--runs", "4", "--case", "tail"],
+                                capture_output=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'"pairs"', result.stdout)
+        self.assertNotIn(b"/tmp/", result.stdout)
+        row, = json.loads(result.stdout)["workloads"]
+        self.assertEqual(row["frames"], 4097)
+        self.assertEqual(row["pairs"], 4)
+        self.assertEqual(len(row["observations"]), 4)
+        self.assertIn("cpu_ms", row["paired_delta"])
+        for key in ("validate", "analyze"):
+            for field in ("cpu_ms", "user_ms", "system_ms", "peak_kib", "wall_p95_ms"):
+                self.assertIsInstance(row[key][field], (int, float))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--test"]:
+        unittest.main(argv=[__file__])
+    else:
+        main()

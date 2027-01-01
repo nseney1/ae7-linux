@@ -148,6 +148,8 @@ Begin convolution with a direct scalar implementation. Compare overlap-save or p
 
 The [finite comparison](convolution.md) uses original symmetric dyadic taps with an exact integer oracle. Multiply the K-point transform of each zero-padded block by the same filter transform. Use the opposite exponent and divide by K on inversion. For a block of L actual inputs, add only its first L+M−1 outputs at the original offset. Test the imaginary residual and unused padding. A response longer than the block may overlap more than one later block. Count block fill and group delay separately.
 
+The [decay comparison](decay.md) uses the fixed quarter-rate peaking section. After the original 64-frame zero extension, evaluate the two following samples independently. A nonzero state can have a zero binary64 energy estimate if its squares are too small. Keep those cases separate from the first return to exactly zero state. Compare words using integer rounding at every operation and reject loss of even one subnormal output.
+
 ## Dynamics and normalization
 
 Fixed attenuation, programme normalization, a compressor and a peak ceiling have separate controls. Start with an offline two-pass gain change. With a declared target and available integrated value, compute their difference in LU, constrain by allowed gain and post-chain peak margin, and measure the resulting output. If gates change, the target may not be reached. Show the achieved value. Silence, insufficient duration or an unmeasured ceiling precludes automatic normalization. Never apply playback metadata twice.

@@ -56,6 +56,8 @@ The debug build varied with its temporary directory, even where the code section
 
 The guard at the start of a chunk could still finish a read after expiry or revocation. A [trial checking retries](retries.md) avoided further reads after the injected boundary on both source and plan. It bounded repeated interruptions and preserved the submitted bytes on successful splits. Keep file latency, the remaining race and measured cost failures open.
 
+A zero energy field can conceal nonzero state. The [static filter checks](decay.md) now follow the existing 64-frame tail for two further samples and compare the full result to a separate rational calculation. The negative controls reject lost outputs of one and two subnormal units. No live filter or physical result follows.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.

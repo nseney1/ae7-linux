@@ -1,0 +1,101 @@
+// Generated stereo cases in the disposable filter program only. Preserve
+// every binary64 word. A decimal summary would hide a late nonzero sample.
+@derive(std.Json)
+struct DecaySide {
+    words: Vec<u64> = []
+    following: Vec<u64> = []
+    energy_bits: u64
+    active: bool
+    rounded_to_zero: bool
+    subnormals: u64 = 0
+    checked: u64 = 0
+}
+
+@derive(std.Json)
+struct DecayReport {
+    method: str
+    rate_hz: u64
+    frames: u64
+    passes: u64
+    channels: Vec<DecaySide> = []
+    qualified: bool = false
+}
+
+priv fn check_decay(values: [f64], words: [u64]) -> u64 fails { Error } {
+    if values.len() != words.len() { fail Error { message: "changed filter extent" } }
+    for i in 0..values.len() {
+        if values[i].to_bits() != words[i] { fail Error { message: "changed filter words" } }
+    }
+    values.len()
+}
+
+priv fn decay_side(x: [f64], repeat: bool, passes: u64, fd: i32)
+    -> DecaySide needs { Interrupt } fails { Error } {
+    let cut = section("cut")
+    let initial = FilterResult {}
+    let first = run_cut(x, cut, mut initial)?
+    check_cancel(fd)?
+    // Run the same section from zero, adding exactly two zero inputs
+    // before the usual 64-frame tail. The original output must be a prefix.
+    let longer = x.to_vec()
+    longer.push(0.0)
+    longer.push(0.0)
+    let detail = FilterResult {}
+    let extended = run_cut(longer, cut, mut detail)?
+    let n = first.len()
+    let active = extended[n] != 0.0 || extended[n+1] != 0.0
+    let result = DecaySide {
+        words: Vec.with_capacity<u64>(n),
+        following: [extended[n].to_bits(), extended[n+1].to_bits()],
+        energy_bits: initial.tail_energy.to_bits(), active,
+        rounded_to_zero: active && initial.tail_energy == 0.0
+    }
+    for value in first {
+        let bits = value.abs().to_bits()
+        if bits != 0 && bits < (1u64 << 52) { result.subnormals = result.subnormals + 1 }
+        result.words.push(value.to_bits())
+    }
+    let _ = check_decay(extended[0..n], result.words)?
+    for _ in 0..passes {
+        check_cancel(fd)?
+        if repeat {
+            let fresh = FilterResult {}
+            let y = run_cut(x, cut, mut fresh)?
+            if fresh.tail_energy.to_bits() != result.energy_bits {
+                fail Error { message: "changed filter tail" }
+            }
+            result.checked = result.checked + check_decay(y, result.words)?
+        } else {
+            result.checked = result.checked + check_decay(first, result.words)?
+        }
+    }
+    result
+}
+
+priv fn decay_trial(args: [str]) -> str needs { std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() != 5 || (args[1] != "check" && args[1] != "repeat") {
+        fail Error { message: "invalid decay trial" }
+    }
+    let n = std.num.parse_u64(args[3]) ?? 0
+    let passes = std.num.parse_u64(args[4]) ?? 0
+    if n == 0 || n > 1024 || passes == 0 || passes > 1024 ||
+       (n+64)*passes > 960000 || "$n" != args[3] || "$passes" != args[4] {
+        fail Error { message: "invalid decay dimensions" }
+    }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let request = ["analyze", "pcm", "source", args[2].clone(), "S32_LE", args[3].clone()]
+    let source = analysis_source(request, token.fd)?
+    let report = DecayReport { method: args[1].clone(), rate_hz: std.num.parse_u64(args[2]) ?? 0,
+                               frames: n, passes }
+    let x = Vec.filled<f64>(n, 0.0)
+    for side in 0..2u64 {
+        check_cancel(token.fd)?
+        for i in 0..n { x[i] = source.wide[2*i+side].to_f64()/2147483648.0 }
+        report.channels.push(decay_side(x, args[1] == "repeat", passes, token.fd)?)
+    }
+    let line = std.json.encode(report)
+    if line.len() >= 65536 { fail Error { message: "decay report too large" } }
+    check_cancel(token.fd)?
+    line
+}

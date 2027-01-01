@@ -81,6 +81,8 @@ A peaking EQ changes a band around a center frequency. Gain controls the amount.
 
 An impulse on the last frame of a file makes the tail easy to check. A 513-tap causal filter can still produce 512 more frames. With overlap-add, pad each input block enough to prevent the end of the response wrapping around to the beginning. Sum every contribution at the block's original position. A [generated comparison](../performance.md#full-convolution) checked the complete result against integers. It supplies no headphone setting or export operation.
 
+A filter can still return a tiny nonzero sample when its remaining energy rounds to zero. An [offline comparison](../performance.md#filter-decay) checked the next two samples in addition to the energy estimate. This is an arithmetic distinction. It gives no listening threshold or setting for a particular headphone.
+
 ## Distortion
 
 Linear filters can change waveform peaks. Nonlinear operations such as clipping can also generate harmonics above the current Nyquist limit. Compare oversampling with proper filtering around the nonlinear stage against a higher-rate reference. Test residual aliases, delay, noise and CPU at the final output rate. [Parker, Zavalishin and Le Bivic](https://dafx.de/paper-archive/2016/dafxpapers/20-DAFx-16_paper_41-PN.pdf) investigate continuous-time convolution for nonlinear waveshaping. [Carson and colleagues](https://arxiv.org/abs/2501.18470) compare resampling designs around rate-dependent neural effects. Those are specialized cases. A transparent PCM reference needs neither stage.

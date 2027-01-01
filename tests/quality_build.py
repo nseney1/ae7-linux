@@ -41,6 +41,7 @@ def build(root, name, *, stderr=None):
         body = (prefix("peaks", "priv fn peak_trial(")
                 + (ROOT / "tests/quantize.blood.in").read_text()
                 + (ROOT / "tests/seating.blood.in").read_text()
+                + (ROOT / "tests/decay.blood.in").read_text()
                 + (ROOT / "tests/bass.blood.in").read_text() + body)
     if name == "loudness":
         # A second reading follows rounding, without any export interface.

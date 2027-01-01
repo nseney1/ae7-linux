@@ -104,6 +104,12 @@ On 2027-01-01 UTC, with tests based on `6b6d1e6`, the linked fixture checked per
 
 Of 270 measured pairs without forced read faults, CPU intervals exceeded the comparison limit on both long wide files. The [linked comparison](#reproducing-linked-tests) now includes a sixth build for this trial. A separate run based on `151d89d` repeated all four dry comparisons and the duplex trials, 1320 pairs in total. With the matched builds, the retry comparison missed the CPU limit on cancellation during configuration. Three of 202440 simulated data turns exceeded a nominal period in elapsed time. No such turn exceeded it in thread CPU time. See `docs/specs/audio-quality/retries.md` in the checkout for both measurements, method and failures. A single call can still block. The test changes no production guard, file handling or device behavior.
 
+## Filter decay
+
+In a 2027-01-01 UTC test of a static cut, the reported energy after a 512-frame input and 64 additional zero frames was zero. Both channels still returned a nonzero next sample. On a longer input, 20 left and 21 right outputs were subnormal. This means their magnitudes were below the smallest normal binary64 value. An independent calculation checked 89,424 exact output words, including the first two samples after each finite tail. In 300 measured pairs based on `151d89d`, 882 fresh runs of 1024 input frames added 4.8380 ms median paired CPU for an impulse and 3.5610 ms for silence. Maximum process memory was 2724 KiB across all cases. The test does not change processor modes or enable EQ.
+
+For the full setup and measured costs see `docs/specs/audio-quality/decay.md` in the checkout. The comparison includes synthetic file validation, repeated finite filters, output checks and process cleanup. No continuous stream or physical response was measured.
+
 ## Review and startup
 
 On 2027-01-01 UTC a linked test checked the generated dry plan and every sample after simulated configuration. Across 30 pairs with ten seconds of 96 kHz 24-bit stereo, this added 1.184 ms of median paired CPU. Median preparation CPU from configuration to the first attempted write rose from 0.283 to 3.703 ms. Maximum process peak memory went from 11508 to 11548 KiB. Both sides accepted identical bytes on 29768 attempted writes. See `docs/specs/audio-quality/dry-review.md` in the checkout for all 270 pairs including cancellation and failed close. File access after negotiation can stall. No live change or bounded startup time follows from this test.

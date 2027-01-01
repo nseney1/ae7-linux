@@ -28,13 +28,14 @@ def checked(*args, **options):
     return result.stdout
 
 
-def manifest(archive, package):
+def manifest(archive, package, *, stderr=None, expected_control=None):
     doc = Path("usr/share/doc") / package
     executable = Path("usr/bin") / NAMES[package]
     manual = Path("usr/share/man/man1") / (NAMES[package] + ".1.gz")
     files = {}
+    controls = {}
     for kind in ("ctrl", "fsys"):
-        data = subprocess.check_output(["dpkg-deb", f"--{kind}-tarfile", archive], timeout=10)
+        data = subprocess.check_output(["dpkg-deb", f"--{kind}-tarfile", archive], timeout=10, stderr=stderr)
         found = set()
         with tarfile.open(fileobj=io.BytesIO(data)) as payload:
             for item in payload:
@@ -54,6 +55,8 @@ def manifest(archive, package):
                 if kind == "ctrl":
                     if path.name not in ("control", "md5sums") or path.parent != Path("."):
                         raise ValueError("package control must contain no maintainer scripts or configuration")
+                    if expected_control is not None:
+                        controls[path.name] = payload.extractfile(item).read()
                 elif path in (executable, manual) or path.is_relative_to(doc):
                     files[path] = hashlib.sha256(payload.extractfile(item).read()).digest()
                 else:
@@ -64,6 +67,8 @@ def manifest(archive, package):
         raise ValueError("missing package executable or license")
     if manual not in files:
         raise ValueError("missing package manual")
+    if expected_control is not None and controls != expected_control:
+        raise ValueError("missing or inconsistent package metadata")
     return files
 
 

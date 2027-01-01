@@ -11,7 +11,7 @@ Start by measuring a short, local stereo file without requiring a sound card. Th
 | Listener or package user | [Audio guide](../../audio/README.md), [headphone setup](../../headphone-quality.md) and [actual support](../../compatibility.md) |
 | Researcher | [Evidence and open questions](research.md), [index format](../../corpus/README.md) and [measurement rules](measurement.md) |
 | Implementer | [Plan](implementation_plan.md), [requirements](requirements.md), [design](design.md), [algorithms](algorithms.md) and [tasks](tasks.md) |
-| Reviewer | [Stereo analysis comparisons](analysis-grid.md), [review record](review.md), [native progress](../progress.md) and [prior findings](../review.md) |
+| Reviewer | [Stereo analysis comparisons](analysis-grid.md), [package comparison](distribution.md), [review record](review.md), [native progress](../progress.md) and [prior findings](../review.md) |
 | Next session | [Copyable prompt](prompt.md) |
 | Offline experiments | [Reconstruction and final integers](peak-budget.md), [rendering](rendering.md), [meter comparison](meter-comparison.md), [private dry output](private-delivery.md), [processed comparisons](chain.md), [lookahead cost](lookahead.md), [two-pass targets](targets.md), [reader costs](snapshot.md), [bounded workers](batches.md), [duplex cancellation](evidence.md#one-period-trial) and [dry plan checks](dry-review.md) |
 | Generated listening and capture tests | [Unseen placements and final words](seating.md), [speaker sums and ear signals](bass.md), [changing echo paths](echo.md) |

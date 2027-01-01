@@ -24,6 +24,8 @@ Record failures and their scope even if a later run passes. Use “pending” fo
 
 ## Measurement record
 
+When comparing a file analysis across builds, keep the input format, channels, length, executable, unshipped probe, method revisions and expected results together. Keep separately reviewed hashes of the original plan, reports and failed trials. The [checkout procedure](../testing.md) checks two development packages and generated signals. A matching digital result cannot establish a listening level, measured headphone response or an installed route.
+
 For reproducibility keep a versioned record locally. Share only necessary, consented summaries.
 
 * Identify the software revision, artifact and package hashes, compiler, OS, kernel, ALSA and optional service versions. Include the tested route and the exact feature claim.

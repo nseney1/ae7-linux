@@ -78,6 +78,8 @@ An additional maintenance check found that removing a shared citation from one g
 
 An old result could be counted even when the artifact was stale. The checker also accepted an out-of-order record and a symlink in place of a file. Count only current passes toward coverage, check clean state separately and preserve every failure in order. A consistent record alone cannot prove an appended trial was retained. Check a separately frozen digest and expected coverage as well.
 
+The [comparison tests](distribution.md#tests-and-limitations) first allowed omission of a planned route to shrink the native subtotal. A matching binary could stand in for the probe. Partial metadata checks also accepted extra requirements, a changed minimum version, missing or altered checksums and other mismatched package information. Count all planned and advertised routes, require a distinct probe and regenerate the complete expected control entries alongside the exact payload comparison. The all-pass native input is synthetic. No actual T01–T20 decisions changed.
+
 ### Pass two on 2027-01-01 UTC
 
 A separate reviewer checked the revised set against the source, human guides, research records and native reviews. The second pass independently confirmed the integer bounds, rational delay, rate grid and 4439 indexing positions. The corrections below were incorporated before handoff.

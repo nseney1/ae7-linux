@@ -1,0 +1,208 @@
+// Aggregate-only comparison on two deterministic generated streams.
+// No audio input or retention. One owner with a known common clock.
+@derive(std.Json)
+struct EchoWindow {
+    frames: u64
+    updates: u64 = 0
+    disturbed: u64 = 0
+    lag: Option<u64> = .None
+    correlation: i64 = 0
+    near: i64 = 0
+    raw: i64 = 0
+    residual: i64 = 0
+    damage_error: i64 = 0
+    low4: i64 = 0
+    high4: i64 = 0
+    bias: i64 = 0
+    peak_error: i64 = 0
+    peak_output: i64 = 0
+    output_over: u64 = 0
+    early: i64 = 0
+    late: i64 = 0
+    changed_clean: u64 = 0
+}
+
+@derive(std.Json)
+struct EchoComparison {
+    rate: u64 = 48000
+    qualified: bool = false
+    retained: bool = false
+    windows: Vec<EchoWindow> = []
+}
+
+struct RenderPosition {
+    route: u64 = 1
+    source: u64 = 1
+    clock: u64 = 1
+    tick: Option<u64>
+    extent: u64
+    consent: bool = true
+}
+
+// A tick is 1/16 of one frame. No interpolation across a missing,
+// repeated, late or fractional clock position is allowed here.
+priv fn require_position(position: RenderPosition, i: u64) fails { Error } {
+    if !position.consent { fail Error { message: "comparison revoked" } }
+    if position.route != 1 || position.source != 1 || position.clock != 1 ||
+       position.tick != .Some(i*16) || i >= position.extent {
+        fail Error { message: "echo reference invalid" }
+    }
+}
+
+priv fn render_stamp(fault: str, i: u64, size: u64, count: u64) -> RenderPosition {
+    let stamp = RenderPosition { tick: .Some(i*16), extent: count }
+    if fault == "drift" { stamp.tick = .Some(16*i+i/4096) }
+    if fault == "short" { stamp.extent = count-1 }
+    if i == 5*size+31 {
+        if fault == "clock" { stamp.clock = 2 }
+        if fault == "route" { stamp.route = 2 }
+        if fault == "source" { stamp.source = 2 }
+        if fault == "lost" { stamp.tick = .None }
+        if fault == "jitter" { stamp.tick = .Some(16*(i-1)) }
+        if fault == "tick" { stamp.tick = .Some(16*i+1) }
+    }
+    if fault == "revoked" && i+1 == count { stamp.consent = false }
+    stamp
+}
+
+// For the far-only training rows, all 32 inputs have magnitude one.
+// Use a normalized step of 1/2, keeping coefficients in Q16 counts.
+// Prediction precedes any update. The held-out near signal is never
+// an input to the estimator.
+priv fn echo_step(mut coeff: [i64], far: [i64], pos: u64, raw: i64, learn: bool) -> i64 fails { Error } {
+    let y: i64 = 0
+    for j in 0..32 {
+        y = y + coeff[j]*far[(pos+42-j)%42]
+    }
+    if learn {
+        let delta = (raw*65536-y)/64
+        for j in 0..32 {
+            let next = coeff[j]+delta*far[(pos+42-j)%42]
+            if next < -1073741824 || next > 1073741824 {
+                fail Error { message: "coefficient limit" }
+            }
+            coeff[j] = next
+        }
+    }
+    let estimate = if y < 0 { (y-32768)/65536 } else { (y+32768)/65536 }
+    raw-estimate
+}
+
+// On full +/-1 training rows all lags have the same norm. Require
+// a single nonzero maximum in absolute cross-correlation. Preserve
+// its sign. This never adjusts the clock or uses an overlap interval.
+priv fn dominant_echo(mut row: EchoWindow, scores: [i64]) fails { Error } {
+    let best: i64 = 0
+    let tied = false
+    for lag in 0..scores.len() {
+        let v = scores[lag]
+        let magnitude = if v < 0 { -v } else { v }
+        if magnitude > best {
+            best = magnitude
+            row.lag = .Some(lag)
+            row.correlation = v
+            tied = false
+        } else if magnitude == best { tied = true }
+    }
+    if best == 0 || tied { fail Error { message: "ambiguous reference" } }
+}
+
+priv fn adaptive_trial(args: [str], fd: i32) -> EchoComparison needs { Interrupt } fails { Error } {
+    if args.len() != 5 || (args[3] != "103" && args[3] != "271") ||
+       (args[4] != "2048" && args[4] != "48000") {
+        fail Error { message: "invalid adaptive trial" }
+    }
+    let strategy = args[1]
+    if strategy != "freeze" && strategy != "dry" && strategy != "unfrozen" && strategy != "stale" {
+        fail Error { message: "invalid adaptive trial" }
+    }
+    let mode = args[2]
+    let damage: u64 = match mode {
+        "bound" | "jitter" | "tick" | "drift" | "clock" | "route" | "source" |
+        "lost" | "short" | "revoked" => 0,
+        "late" => 1, "noise" => 2, "clip" => 3, "gap" => 4,
+        "periodic" => 5, "absent" => 6,
+        "withheld" => fail Error { message: "comparison refused" },
+        "retain" => fail Error { message: "retention unavailable" },
+        _ => fail Error { message: "invalid adaptive trial" }
+    }
+    let seed = std.num.parse_u64(args[3]) ?? 0
+    let size = std.num.parse_u64(args[4]) ?? 0
+    let count = 8*size+257
+    let state = seed
+    let coeff = Vec.filled<i64>(32, 0)
+    let far = Vec.filled<i64>(42, 0)
+    let result = EchoComparison {}
+    for k in 0..9 {
+        let length: u64 = if k == 8 { 257 } else { size }
+        let row = EchoWindow { frames: length }
+        let scores: [i64; 32] = [0; 32]
+        let last: i64 = 0
+        for p in 0..length {
+            let i = k*size+p
+            if p%64 == 0 { check_cancel(fd)? }
+            require_position(render_stamp(mode, i, size, count), i)?
+            state = (1664525*state+1013904223)%4294967296
+            let t = i%42
+            far[t] = if k == 0 || damage == 6 { 0 }
+                     else if damage == 5 { if i%2 == 0 { 1 } else { -1 } }
+                     else if state >= 2147483648 { 1 } else { -1 }
+            let path = if k < 5 {
+                2048*far[(t+39)%42]-1024*far[(t+34)%42]+512*far[(t+25)%42]+256*far[(t+19)%42]
+            } else {
+                -1536*far[(t+37)%42]+768*far[(t+30)%42]+384*far[(t+21)%42]-192*far[(t+14)%42]
+            }
+            if k >= 5 && damage == 1 { path = path+1024*far[(t+1)%42] }
+            let overlap = k == 3 || k == 7
+            let near: i64 = 0
+            if k == 0 || overlap { near = ((313*i+seed)%4096).to_i64()-2048 }
+            if overlap { near = near+1536*far[(t+39)%42] }
+            let raw = near+path
+            if k == 7 {
+                if damage == 2 {
+                    let q: i64 = if p < size/2 { 256 } else { 1024 }
+                    raw = raw+(if p%2 == 0 { q } else { -q })
+                }
+                if damage == 3 { raw = std.num.min(1500, std.num.max(-1500, raw)) }
+                if damage == 4 && p >= 71 && p < 87 { raw = 0 }
+            }
+            let output = raw
+            if strategy != "dry" {
+                // Normal training excludes all overlap and waits for a
+                // complete history. The other two policies are controls.
+                let train = (k == 1 && p >= 31) || (k == 5 && strategy != "stale")
+                if train {
+                    for j in 0..32 { scores[j] = scores[j]+raw*far[(t+42-j)%42] }
+                }
+                let learn = train || (overlap && strategy == "unfrozen")
+                output = echo_step(mut coeff, far, t, raw, learn)?
+                if learn { row.updates = row.updates+1 }
+            }
+            let before = raw-near
+            let after = output-near
+            row.near = row.near+near*near
+            row.raw = row.raw+before*before
+            row.residual = row.residual+after*after
+            if raw != near+path {
+                row.disturbed = row.disturbed+1
+                row.damage_error = row.damage_error+after*after
+            }
+            row.bias = row.bias+after
+            row.peak_error = std.num.max(row.peak_error, if after < 0 { -after } else { after })
+            row.peak_output = std.num.max(row.peak_output, if output < 0 { -output } else { output })
+            if output < -32768 || output > 32767 { row.output_over = row.output_over+1 }
+            // Two complementary broad weights, including both zero edges.
+            row.low4 = row.low4+(after+last)*(after+last)
+            row.high4 = row.high4+(after-last)*(after-last)
+            last = after
+            if p < 128 { row.early = row.early+after*after }
+            if p >= length-128 { row.late = row.late+after*after }
+            if before == 0 && after != 0 { row.changed_clean = row.changed_clean+1 }
+        }
+        row.low4 = row.low4+last*last
+        row.high4 = row.high4+last*last
+        if (k == 1 || k == 5) && row.updates > 0 { dominant_echo(mut row, scores)? }
+        result.windows.push(row)
+    }
+    result
+}

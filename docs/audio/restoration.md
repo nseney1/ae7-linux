@@ -35,6 +35,8 @@ Acoustic echo cancellation estimates the return of loudspeaker content at the mi
 
 Test near-end speech alone, far-end playback alone and both at once. The last case is called double-talk. Add a delay step, a drifting clock and a changed acoustic path. Check echo reduction in far-end-only intervals and near-end preservation during overlap. A [November 2026 delay-estimation preprint](https://arxiv.org/abs/2611.33689) examines stabilization under double-talk. Treat it as a research candidate. Establish a conventional delay estimator and bounded adaptive baseline first.
 
+In the generated comparison the strongest return moved from three to five frames. A frozen estimate from the old path made the residual worse than leaving the input alone. Retraining on a separate far-only interval removed this particular echo. Updating through overlap removed wanted content, and a clipped input could get worse even with the correct path. The [process costs](../performance.md#generated-echo-comparison) cover synthetic signals with exact timing and known overlap labels. No speech, live source or real echo was measured.
+
 The current CLI does not set up an echo canceller or automatically monitor the microphone. Keep playback and capture permissions separate. Avoid a feedback path through nearby speakers. Stop on a wrong source, discontinuity, clock loss or an unexpected output.
 
 ## Repair

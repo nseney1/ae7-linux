@@ -69,6 +69,7 @@ int close(int fd) {
 ssize_t read(int fd, void *buf, size_t len) {
     static int checks;
     if (closed && len == 128 && scenario("calculation") && ++checks == 2) raise(SIGINT);
+    if (len == 128 && scenario("adaptive") && ++checks == 41) raise(SIGINT);
     return syscall(SYS_read, fd, buf, len);
 }
 

@@ -24,6 +24,8 @@ def build(root, name):
     body = (ROOT / f"tests/{name}.blood.in").read_text()
     if name == "dynamics":
         body = (ROOT / "tests/lookahead.blood.in").read_text() + body
+    if name == "restoration":
+        body = (ROOT / "tests/adaptive.blood.in").read_text() + body
     if name == "filter":
         body = (prefix("peaks", "priv fn peak_trial(")
                 + (ROOT / "tests/quantize.blood.in").read_text()

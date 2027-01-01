@@ -20,6 +20,8 @@ The [seating study](seating.md) rejected both candidates despite better average 
 
 The [six-channel trial](bass.md) shows that an exact digital sum still permits overload after redirection. Polarity and delay can agree at one test frequency. The spatial trial separately flags total cancellation on mono fold-down. Physical routing, acoustic return and the two cached crossovers require independent evidence.
 
+The [changing echo experiment](echo.md) exposed a blocked report on SIGINT, degradation on clipping, a path outside the fitted delays and contamination from updating during overlap. Known labels and generated clocks are essential to the favorable result. No clean reference or raw microphone input was acquired from the owner.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.

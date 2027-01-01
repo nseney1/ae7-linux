@@ -141,20 +141,23 @@ priv fn trial(args: [str], cancel: i32) -> TrialErrors needs { Interrupt } fails
     stats
 }
 
-priv fn restoration(args: [str]) needs { Interrupt, std.sys.Stdio } fails { Error, std.sys.IoError } {
+priv fn restoration(args: [str]) -> str needs { Interrupt } fails { Error } {
     let token = cancellation()?
     defer end_cancel(token)?
-    let summary = std.json.encode(trial(args, token.fd)?)
+    let summary = if args.len() > 0 && args[0] == "adaptive" {
+        std.json.encode(adaptive_trial(args, token.fd)?)
+    } else { std.json.encode(trial(args, token.fd)?) }
     summary.push("\n")
     check_cancel(token.fd)?
-    std.sys.Stdio.write_out(summary)?
-    check_cancel(token.fd)?
+    summary
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, Interrupt } {
         try {
-            restoration(std.os.args())?
+            // End signal capture before the possibly blocking report.
+            let line = restoration(std.os.args())?
+            std.sys.Stdio.write_out(line)?
             0
         } catch {
             Error { message } => { std.sys.Stdio.eprintln(message); 1 },

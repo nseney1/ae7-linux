@@ -80,3 +80,54 @@ The [working input digest](../progress.md#inputs-and-offline-verification) was `
 | Linked one-period control | `d4321a2d113f9c2ef681bc77a40cea33798d67004e2e1c88d22224cac4fa06cc` |
 | Linked bound plan | `c08476c8bf0d81036e47f2020ad95bb796b1772e4fa74bd7e4193d9d1b191878` |
 | `build/dry-pairs-68f70189-97f6-4520-92bf-f98d5b5ed4e0.json` | `54945a4a8115823590c1352956085fcabdce023f71b487371e22fb0d90e70526` |
+
+## Fresh confirmation
+
+**2027-01-01 UTC, based on `d4ac0eca7b337e210848d4fd7c5507f199403270`.** The bound control still accepted the fixed response and allowed submission after a simulated expiry. The [new overlay](../../../tests/consent.blood.in) uses a random one-use response, a two-second terminal wait and a 15-second lifetime from the start of the prompt. These intervals exercise test paths. No human response time, per-user authentication, process isolation or safe listening duration is established. Keep the grant local to this test invocation.
+
+The first polling test hit the fixture's upper bound for a stream wait. The test double now passes only the separate two-descriptor terminal poll to the OS before any stream. The old clock reset for a write timeout also broke the lifetime clock. Use stalled progress for this case and a positive offset to monotonic time at the named expiry points. In addition to the 12 rate and format combinations above, the [terminal harness](../../../tests/consent.py) checks an old response, EOF, expiry, cancellation and a new successful confirmation. Initially the challenge appeared in redirected stdout. Both review and challenge now go to the controlling pseudo-terminal alone. The harness checks that no challenge appears in redirected stdout, stderr or the cost report. No response is saved or usable for a second action.
+
+| First observed expiry | Accepted frames | Required result |
+| --- | ---: | --- |
+| On reply | 0 | No opening of a stream |
+| During configuration | 0 | Close the configured stream once |
+| With first readiness | 0 | Drop then close |
+| During first write | 43 | Retain only the accepted prefix, drop and close |
+| On checking state before drain | 4097 | Retain all accepted frames, start no drain, drop and close |
+
+The fixture rejects a changed rate or buffer as well as changed identity, precision and mapping. Expiry is checked at guard points and cannot interrupt a blocking operation or recall previously accepted words. The check after configuration still involves files. No period or delivery bound follows for hardware.
+
+After the same build prerequisites, run `python3 -B tests/authority.py -f` and `python3 -B tests/authority_cost.py --runs 30 --fresh`. Both linked executables use the bound plan, a new session with a temporary controlling terminal and an automatic reply after a prompt. The trial adds the new response, terminal handling and age checks. Costs include these differences together. Use the same two warm-ups, alternating pairs, units and statistics as above. The reported polls cover the simulated stream.
+
+| Case | Median CPU | Δ CPU | CPU MAD | Elapsed p95 | Maximum elapsed | Max peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| one | 2.410 / 2.422 | 0.009 | 0.040 / 0.041 | 3.337 / 3.306 | 3.395 / 3.389 | 4040 / 4048 |
+| tail | 2.956 / 2.968 | 0.015 | 0.033 / 0.027 | 3.739 / 3.748 | 3.813 / 3.760 | 4080 / 4096 |
+| long16 | 124.074 / 124.714 | 0.765 | 1.315 / 1.010 | 129.111 / 127.626 | 131.642 / 129.623 | 7804 / 7780 |
+| long24 | 131.392 / 132.711 | 1.150 | 1.706 / 1.720 | 147.436 / 145.324 | 151.082 / 149.011 | 11544 / 11572 |
+| long32 | 128.126 / 129.089 | 0.887 | 0.673 / 0.781 | 133.332 / 133.378 | 143.284 / 133.402 | 11560 / 11572 |
+| cancel-config | 3.189 / 3.172 | -0.004 | 0.151 / 0.090 | 5.109 / 5.692 | 5.201 / 5.902 | 4444 / 4432 |
+| after-map-drop | 2.965 / 3.001 | 0.004 | 0.073 / 0.093 | 4.106 / 4.288 | 4.213 / 4.592 | 4444 / 4432 |
+| period-ready | 3.264 / 3.224 | -0.006 | 0.062 / 0.069 | 4.642 / 4.638 | 4.701 / 5.376 | 4372 / 4424 |
+| bad-close | 9.170 / 9.271 | 0.072 | 0.120 / 0.143 | 10.864 / 10.951 | 10.990 / 10.997 | 4428 / 4424 |
+
+| Case | Hz | Bits | Frames | Accepted | Calls | Polls | Prep | Loop | Δ CPU interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| one | 44100 | 16 | 1 | 1 | 2 | 12 / 12 | 0.281 / 0.277 | 0.098 / 0.096 | -0.022 to +0.046 |
+| tail | 88200 | 24 | 4097 | 4097 | 128 | 390 / 390 | 0.300 / 0.292 | 0.574 / 0.580 | -0.010 to +0.044 |
+| long16 | 96000 | 16 | 960000 | 960000 | 29768 | 89310 / 89310 | 2.947 / 2.924 | 110.245 / 111.045 | +0.115 to +1.453 |
+| long24 | 96000 | 24 | 960000 | 960000 | 29768 | 89310 / 89310 | 3.736 / 3.734 | 113.059 / 114.674 | +0.241 to +3.757 |
+| long32 | 96000 | 32 | 960000 | 960000 | 29768 | 89310 / 89310 | 2.534 / 2.502 | 112.291 / 113.400 | +0.416 to +1.254 |
+| cancel-config | 48000 | 24 | 48000 | 0 | 0 | 0 / 0 | 0.000 / 0.000 | 0.000 / 0.000 | -0.082 to +0.021 |
+| after-map-drop | 48000 | 24 | 48000 | 0 | 0 | 0 / 0 | 0.000 / 0.000 | 0.000 / 0.000 | -0.035 to +0.084 |
+| period-ready | 48000 | 24 | 48000 | 0 | 0 | 3 / 3 | 0.000 / 0.000 | 0.000 / 0.000 | -0.056 to +0.053 |
+| bad-close | 48000 | 24 | 48000 | 48000 | 1490 | 4476 / 4476 | 0.446 / 0.439 | 5.685 / 5.754 | +0.005 to +0.229 |
+
+In all three maximum cases median paired CPU rose. In long24 the median loop CPU rose from 113.059 to 114.674 ms despite a lower elapsed p95. Do not combine these measurements with the earlier comparison or treat the observed tails as bounds. Across 270 measured pairs there were 510452 minor faults, one major fault, 1088 voluntary and 311 involuntary switches. The run lasted from 06:47:48 to 06:48:16 UTC on the same host with the same toolchain. One-minute load changed from 3.45 to 3.50. Preserve the raw pairs locally, including the failures.
+
+| Item | SHA-256 |
+| --- | --- |
+| Working inputs | `05d13f1d38b2430eb5fb6aa9d64c32c986e515a51c27d0b10bfe0ba4ef5be273` |
+| Linked bound control | `c5e109c33b62af53096d69b759aaafac4be9dfd54b7c59d9064a56fc7f5d037d` |
+| Linked expiry trial | `f7e8228f623b9b598b0a13e7f844974baa6106e122133d1cb7128f726d4d274b` |
+| `build/fresh-pairs-06249629-021e-478c-bbe7-c9041799cdd6.json` | `fcdddc2ce18fe2d89cd9788a7a38c0539dfe0cc76a5d218ace5757f99e52f29e` |

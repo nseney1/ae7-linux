@@ -8,13 +8,15 @@ import tempfile
 import time
 
 from authority import Authority
-from authority_build import bound
+from authority_build import bound, fresh
 from build_receiver import build
 from period import candidate
 from quality_cost import TimedInvoke, build_messages, compare, sha, verify_stream
 
 
 class DryCosts(TimedInvoke, Authority):
+    fresh = False
+
     def pair(self, programs, runs, label, bits, frames, rate, case, error="", empty=False):
         self.prepare(bits, frames, rate)
         graph = self.plan.read_bytes()
@@ -26,8 +28,13 @@ class DryCosts(TimedInvoke, Authority):
 
         def sample(side):
             self.binary = programs[side]
+            self.fresh = self.matched_terminal and side == "trial"
             result = self.transfer(case=case, error=error, profile=True)
-            self.assertEqual("Fixture only, linked-playback" in result.stdout, side == "trial")
+            if self.matched_terminal:
+                self.assertTrue(self.reviewed_graph)
+                self.assertTrue(self.challenge.startswith("PLAY " if self.fresh else "APPLY"))
+            else:
+                self.assertEqual("Fixture only, linked-playback" in result.stdout, side == "trial")
             self.closed()
             self.assertEqual(self.operations, ["ro 9"] if case == "cancel-config" else ["ro 9", "rw 9"])
             self.assertEqual(self.source.read_bytes(), self.raw)
@@ -70,7 +77,9 @@ class DryCosts(TimedInvoke, Authority):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=30)
-    runs = parser.parse_args().runs
+    parser.add_argument("--fresh", action="store_true", help="compare two bound builds with the same terminal setup")
+    args = parser.parse_args()
+    runs = args.runs
     if not 2 <= runs <= 100 or runs % 2:
         parser.error("expected an even number of runs from 2 to 100")
     if not os.geteuid() or os.path.lexists("/dev/snd"):
@@ -78,12 +87,13 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         programs = {side: Path(tmp) / side for side in ("control", "trial")}
         with build_messages():
-            build(programs["control"], overlay=candidate)
-            build(programs["trial"], overlay=bound)
+            build(programs["control"], overlay=bound if args.fresh else candidate)
+            build(programs["trial"], overlay=fresh if args.fresh else bound)
         p = DryCosts()
         try:
             p.setUp()
-            report = dict(binary={k: sha(v) for k, v in programs.items()}, kernel=platform.release(),
+            p.matched_terminal = args.fresh
+            report = dict(binary={k: sha(v) for k, v in programs.items()}, kernel=platform.release(), fresh=args.fresh,
                           machine=platform.machine(), cpus=len(os.sched_getaffinity(0)),
                           start=time.time(), load=os.getloadavg())
             report.update(rows=p.comparisons(programs, runs), end=time.time(), end_load=os.getloadavg())

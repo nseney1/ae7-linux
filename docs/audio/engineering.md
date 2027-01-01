@@ -48,7 +48,7 @@ Build coefficients, plans, delay lines and scratch buffers before the first samp
 
 Keep meter and analysis outputs limited to necessary summaries. Treat recordings, personal calibration data, graphs, file paths, model inputs and individual responses as private. A new export needs explicit approval, a convention for provenance, a bounded size and a private create-new destination. Check that errors, cancellation and debugging output cannot disclose the input. Preserve existing files. Distinguish a failed stream from a later write or close error.
 
-A future processing request must identify the source, destination, ordered stages, coefficients, format, channel map, maximum level, time limit and restoration plan. Recheck before the first sample and on invalidation. A stale or canceled plan has no authority. Stop the streams before recovery. Preserve the original error and unresolved cleanup together.
+A future processing request must identify the source, destination, ordered stages, coefficients, format, channel map, maximum level, time limit and restoration plan. Recheck before the first sample and on invalidation. A stale or canceled plan has no authority. Stop the streams before recovery. Preserve the original error and unresolved cleanup together. The disposable playback test sends a single challenge to a temporary controlling terminal and checks expiry again throughout a simulated transfer. Its time limits are test inputs. The shipped command has no such challenge or new permission.
 
 ## Delivery
 

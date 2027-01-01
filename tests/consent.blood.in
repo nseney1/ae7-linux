@@ -1,0 +1,47 @@
+// Test-only lifetimes, not a transferable token. A fresh response is
+// checked once on a nonblocking controlling terminal for this review.
+priv fn dry_response(ctl: u64, review: Review)
+    -> std.time.Timer needs { std.sys.Random, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio,
+                              Pcm, Interrupt, Alsa, Mixer } fails { Error } {
+    if !std.sys.Stdio.is_tty(0) { fail Error { message: "confirmation requires a terminal" } }
+    let report = render_review(review)?
+    if !review.warning.is_empty() { fail Error { message: report } }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    try {
+        let tty = std.os.open("/dev/tty", std.os.O_RDWR | 0o4000, 0)?
+        defer std.sys.Fs.close(move tty)?
+        let answer = "PLAY ${std.enc.hex_str(std.sys.Random.bytes(8)?)}"
+        let timer = std.time.Timer.start()
+        let warning = "Two seconds to reply. Expires after 15 seconds. Accepted frames cannot be recalled."
+        std.sys.Fs.write_all(tty, "Review this operation\n$report\n$warning\nType $answer to confirm.\n")?
+        let polls = [PollFd { fd: tty.borrow().raw_fd(), events: 1, revents: 0 },
+                     PollFd { fd: token.fd, events: 1, revents: 0 }]
+        let ready = Pcm.wait(mut polls, 2, 2000)?
+        check_cancel(token.fd)?
+        if ready == 0 || timer.elapsed_ns() >= 2000000000 { fail Error { message: "fixture review expired" } }
+        if polls[0].revents != 1 || polls[1].revents != 0 { fail Error { message: "canceled" } }
+        let bytes: [u8; 64] = [0; 64]
+        let n = std.os.Libc.read(tty.borrow().raw_fd(), mut bytes)?
+        let expected = "$answer\n"
+        if n != expected.len().to_i64() || std.bytes.common_prefix_len(bytes, expected) != expected.len() {
+            fail Error { message: "canceled" }
+        }
+        if timer.elapsed_ns() >= 2000000000 { fail Error { message: "fixture review expired" } }
+        verify_review(ctl, review) catch {
+            Error { message } => fail Error { message: "stale review: $message" }
+        }
+        check_cancel(token.fd)?
+        timer
+    } catch {
+        std.os.Errno { .. } => fail Error { message: "fixture terminal failed" },
+        std.sys.IoError { .. } => fail Error { message: "fixture terminal failed" },
+        _ => ?
+    }
+}
+
+priv fn dry_current(permit: Option<std.time.Timer>) needs { std.sys.Clock } fails { Error } {
+    if permit is .Some(age) && age.elapsed_ns() >= 15000000000 {
+        fail Error { message: "fixture permission expired" }
+    }
+}

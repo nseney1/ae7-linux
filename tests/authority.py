@@ -10,7 +10,8 @@ import unittest
 
 from build_receiver import build
 from cli import Fixture
-from authority_build import bound
+from authority_build import fresh
+from consent import Respond
 
 
 def stimulus(bits, frames):
@@ -24,7 +25,7 @@ def stimulus(bits, frames):
     return pattern(1), pattern(256 if bits == 24 else 1)
 
 
-class Authority(Fixture):
+class Authority(Respond, Fixture):
     @classmethod
     def setUpClass(cls):
         if not os.geteuid() or os.path.lexists("/dev/snd"):
@@ -32,7 +33,7 @@ class Authority(Fixture):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.binary = Path(temp.name) / "linked"
-        build(cls.binary, overlay=bound)
+        build(cls.binary, overlay=fresh)
 
     def setUp(self):
         super().setUp()
@@ -52,8 +53,10 @@ class Authority(Fixture):
         self.args = ["pcm", "play", str(self.source), str(rate), fmt, str(frames),
                      "--period", str(period), "--buffer", str(buffer)]
 
-    def transfer(self, case="program", *, error="", reviewed=None, answer="APPLY\n",
+    def transfer(self, case="program", *, error="", reviewed=None, answer=None,
                  apply=True, terminal=True, profile=False):
+        if answer is None:
+            answer = "fresh" if self.fresh else "APPLY\n"
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
             return self._transfer(Path(tmp), case, error, reviewed, answer, apply, terminal, profile)
 
@@ -166,6 +169,49 @@ class Authority(Fixture):
             self.transfer(apply=option == "--expect", error="usage:")
             self.no_open()
 
+    def test_not_reusable(self):
+        self.transfer(answer="APPLY\n", error="canceled")
+        self.no_open()
+        first = self.challenge
+        self.transfer(answer=first, error="canceled")
+        self.no_open()
+        self.assertTrue(self.challenge != first)
+        self.transfer()
+        self.assertEqual(self.payload, self.expected)
+
+    def test_challenge_stays_on_terminal(self):
+        for answer, reason in (("no\n", "canceled"), ("fresh", "")):
+            result = self.transfer(answer=answer, error=reason)
+            self.assertTrue(self.challenge and self.challenge.startswith("PLAY "))
+            self.assertFalse(self.challenge.strip() in result.stdout + result.stderr)
+            if reason:
+                self.no_open()
+
+    def test_bounded_consent(self):
+        for answer, err in (("eof", "canceled"), ("signal", "canceled by signal 2"),
+                            ("expire", "fixture review expired")):
+            with self.subTest(answer=answer):
+                self.transfer(answer=answer, error=err)
+                self.no_open()
+
+    def test_authority_expiry(self):
+        for case, accepted in (("review", 0), ("config", 0), ("ready", 0),
+                               ("write", 43), ("drain", 4097)):
+            with self.subTest(case=case):
+                label = "fixture review expired" if case == "review" else "fixture permission expired"
+                result = self.transfer("period-expire-"+case, error=label)
+                self.assertEqual(self.payload, self.expected[:accepted*8])
+                if case == "review":
+                    self.no_open()
+                    continue
+                self.closed()
+                self.assertFalse(any(s.startswith("program frames=") for s in self.streams))
+                if case != "config":
+                    self.assertIn(f"(playback={accepted} capture=0)", result.stderr)
+                    self.assertEqual(self.streams[-2], f"drop playback frames={accepted}")
+                calls = [s for s in self.streams if s.startswith("io ")]
+                self.assertEqual(len(calls), (accepted+42)//43)
+
     def test_same_bytes_new_inode(self):
         def replace():
             self.plan.rename(self.root / "prior")
@@ -177,6 +223,7 @@ class Authority(Fixture):
     def test_preflight_refuses_route_map_or_precision_change(self):
         for case, message in (
                 ("cancel-config", "canceled by signal 2"), ("dry-no-map", "fixture requires FL,FR"),
+                ("drift", "PCM parameter readback mismatch"), ("buffer-drift", "PCM period or buffer readback mismatch"),
                 ("swapped-map", "unexpected PCM channel map"), ("sub-24", "fixture precision mismatch"),
                 ("sbits-unknown", "fixture precision mismatch"), ("sbits-32", "fixture precision mismatch"),
                 ("after-map-swap", "playback channel map changed after negotiation"),
@@ -217,7 +264,7 @@ class Authority(Fixture):
 
     def test_no_replay_or_masked_recovery(self):
         for case, error in (("lost", "playback disconnected"), ("xrun", "playback XRUN (-32) XRUNs=1"),
-                            ("suspend", "playback suspended"), ("clock-write", "PCM playback timeout")):
+                            ("suspend", "playback suspended"), ("stall", "PCM playback timeout")):
             with self.subTest(case=case):
                 result = self.transfer(case, error=error)
                 self.assertIn("(playback=0 capture=0)", result.stderr)
@@ -251,12 +298,20 @@ class Authority(Fixture):
 
 class Costs(unittest.TestCase):
     def test_dry_comparison(self):
+        self.comparison(False)
+
+    def test_challenge_comparison(self):
+        self.comparison(True)
+
+    def comparison(self, fresh):
         result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("authority_cost.py"),
-                                 "--runs", "2"], capture_output=True, timeout=360)
+                                 "--runs", "2", *(["--fresh"] if fresh else [])], capture_output=True, timeout=360)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"/tmp/", result.stdout)
+        self.assertNotIn(b"PLAY ", result.stdout+result.stderr)
         self.assertNotIn(str(Path.home()).encode(), result.stdout)
         data = json.loads(result.stdout)
+        self.assertIs(data["fresh"], fresh)
         self.assertNotEqual(data["binary"]["control"], data["binary"]["trial"])
         cases = {"one", "tail", "long16", "long24", "long32", "cancel-config",
                  "after-map-drop", "period-ready", "bad-close"}

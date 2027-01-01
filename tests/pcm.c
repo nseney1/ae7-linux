@@ -127,7 +127,7 @@ static const char *label(snd_pcm_stream_t direction) {
 
 // Real eventfds exercise poll(2). The clock-* cases replace monotonic time
 // only after descriptor setup so no assertion depends on host scheduling.
-static int scripted, draining;
+static int scripted, draining, permission_expired;
 #define NS_PER_MS UINT64_C(1000000)
 #define NS_PER_SECOND UINT64_C(1000000000)
 static uint64_t elapsed;  // monotonic nanoseconds
@@ -141,7 +141,9 @@ int clock_gettime(clockid_t id, struct timespec *time) {
     }
     static int (*original)(clockid_t, struct timespec *);
     if (!original) original = dlsym(RTLD_NEXT, "clock_gettime");
-    return original(id, time);
+    int rc = original(id, time);
+    if (!rc && permission_expired && id == CLOCK_MONOTONIC) time->tv_sec += 15;
+    return rc;
 }
 
 static int simulate_wait(struct pollfd *fds, nfds_t count, uint64_t timeout, int precise) {
@@ -191,6 +193,12 @@ static int simulate_wait(struct pollfd *fds, nfds_t count, uint64_t timeout, int
 }
 
 int poll(struct pollfd *fds, nfds_t count, int timeout) {
+    // The one-shot terminal review precedes any stream descriptors.
+    if (dry_input && count == 2 && timeout == 2000) {
+        int rc = syscall(SYS_poll, fds, count, timeout);
+        if (rc > 0 && scenario("period-expire-review")) permission_expired = 1;
+        return rc;
+    }
     // Remember the playback or duplex guard only when monitored.
     if (trial && count == (dry_input ? 3u : 4u) && !invalidated) guard_fd = fds[1].fd;
     if (invalidated && guard_fd >= 0) {
@@ -253,6 +261,7 @@ int snd_pcm_poll_descriptors_revents(snd_pcm_t *pcm, struct pollfd *fds, unsigne
     }
     if (!*events) return 0;
     if (trial && scenario("period-ready") && s->direction == SND_PCM_STREAM_PLAYBACK) raise(SIGINT);
+    if (scenario("period-expire-ready")) permission_expired = 1;
     if (!s->observed++ && (scenario("multi-descriptor") || scenario("interrupt-once") || scenario("drain-setup")))
         record("observed readiness %s\n", label(s->direction));
     if (scenario("revents-error")) return -EIO;
@@ -404,6 +413,7 @@ int snd_pcm_hw_params(snd_pcm_t *pcm, snd_pcm_hw_params_t *p) {
         return -ENOMEM;
     active->applied = 1;
     if (scenario("cancel-config")) raise(SIGINT);
+    if (scenario("period-expire-config")) permission_expired = 1;
     if (getenv("AE7_CASE") && !strncmp(getenv("AE7_CASE"), "after-", 6))
         assert(!setenv("AE7_CONFIGURED", "yes", 1));
     record("params %u %s %u\n", active->rate, snd_pcm_format_name(active->format), active->channels);
@@ -724,6 +734,7 @@ static long observed(snd_pcm_t *pcm, unsigned long requested, long rc) {
     record("io %s %lu %ld\n", label(s->direction), requested, rc);
     if (s->direction == SND_PCM_STREAM_PLAYBACK) {
         int late = s->frames >= s->buffer + s->period;
+        if (scenario("period-expire-write") && rc > 0) permission_expired = 1;
         if (scenario("period-guard") || (late && scenario("period-queued-guard"))) invalidated = 1;
         if ((late && scenario("period-queued")) || scenario("period-write") || scenario("period-empty") ||
             ((scenario("period-partial") || scenario("period-cleanup")) && rc > 0) ||
@@ -797,6 +808,7 @@ snd_pcm_state_t snd_pcm_state(snd_pcm_t *pcm) {
     struct stream *s = (struct stream *)pcm;
     if (trial) {
         record("state\n");
+        if (scenario("period-expire-drain")) permission_expired = 1;
         if (scenario("period-state") || (s->drain_pending && scenario("period-pending"))) raise(SIGINT);
     }
     if (scenario("poll-xrun")) return SND_PCM_STATE_XRUN;

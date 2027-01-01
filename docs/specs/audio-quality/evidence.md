@@ -44,7 +44,7 @@ The [bounded marker comparison](batches.md) covered 360 measured pairs, exact or
 
 At `5e4b930` the worker changes passed 469 Python and three Blood tests, zero lint findings, the adapter and both package suites in 313.31 seconds. The [snapshot study](snapshot.md) records 3720 pairs, including a repeat on 18 workloads and failures at opposite ends of the same ten-second file. Both reader candidates stay outside the product.
 
-The staged reader comparison at `0abf619` passed 473 Python tests and three Blood tests, zero lint findings, the adapter and both package suites in 342.27 seconds. The next [dry plan trial](dry-review.md) checks authorization and recovery through linked fixtures. The first changed plan was accepted. Both early and late changes now stop the trial, with separate comparisons of startup and delivery costs.
+The staged reader comparison at `0abf619` passed 473 Python tests and three Blood tests, zero lint findings, the adapter and both package suites in 342.27 seconds. The next [dry plan trial](dry-review.md) checks authorization and recovery through linked fixtures. The first changed plan was accepted. Both early and late changes now stop the trial, with separate comparisons of startup and delivery costs. The dry plan at `d4ac0ec` passed 484 Python and three Blood tests including the adapter and both package suites with zero lint findings in 388.11 seconds. A further [challenge and expiry test](dry-review.md#fresh-confirmation) records the earlier static reply and privacy failures, guard timing and exact accepted prefixes.
 
 ## Offline analysis
 

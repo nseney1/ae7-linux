@@ -1,0 +1,180 @@
+namespace ae7
+
+@derive(Eq, std.Json)
+struct BoundLevel {
+    scale: Scale
+    before: Vec<i64> = []
+    after: Vec<i64> = []
+}
+
+struct Review {
+    card: Card
+    endpoints: Vec<Endpoint>
+    steps: Vec<Change>
+    description: str
+    temporary: bool
+    warning: str = ""
+}
+
+fn is_level(name: str) -> bool {
+    match name {
+        "Master Playback Volume" | "Front Playback Volume" | "Surround Playback Volume" |
+        "Center Playback Volume" | "LFE Playback Volume" | "Capture Volume" |
+        "What U Hear Capture Volume" => true,
+        _ => false
+    }
+}
+
+fn bind_level(ctl: u64, step: Change) -> BoundLevel needs { Mixer, Alsa } fails { Error } {
+    let c = step.before
+    let id = target_id(c.key)?
+    defer Mixer.free_id(id)
+    let bound = BoundLevel { scale: read_scale(ctl, id, c)? }
+    if !bound.scale.unknown.is_empty() { return bound }
+    for i in 0..c.values.len() {
+        let db = convert_db(ctl, id, c, bound.scale, c.values[i])?
+        bound.before.push(db)
+        if c.values[i] == step.after.values[i] {
+            bound.after.push(db)
+        } else {
+            bound.after.push(convert_db(ctl, id, c, bound.scale, step.after.values[i])?)
+        }
+    }
+    bound
+}
+
+fn level_warning(step: Change) -> str fails { Error } {
+    let name = step.before.key.name
+    if name != "AE-5: Headphone Gain" && name != "Mic Boost Capture Switch" { return "" }
+    let gain = name == "AE-5: Headphone Gain"
+    let kind = if gain { "gain" } else { "boost" }
+    let start = label_of(step.before)?
+    let end = label_of(step.after)?
+    // Match the observed CA0132 labels, never an ordinal or substring.
+    let low = if gain { start == "Low" || start == "Low (16-31  Ohms)" } else { start == "0 dB" }
+    if start != end { return "direct $kind change (including possible restoration)" }
+    if !low { return "cached $kind above lowest setting or unrecognized label" }
+    ""
+}
+
+fn prepare_review(ctl: u64, card: Card, move steps: Vec<Change>, description: str, temporary: bool)
+    -> Review needs { Alsa, Mixer } fails { Error } {
+    let warning = ""
+    // Validate the chronological chain before rendering it or opening
+    // any stream. The first occurrence owns the real preflight snapshot.
+    for i in 0..steps.len() {
+        for n in 0..i {
+            let j = i - 1 - n
+            if steps[j].before.key != steps[i].before.key { continue }
+            if steps[j].after != steps[i].before || steps[j].domain != steps[i].domain {
+                fail Error { message: "inconsistent transition for ${steps[i].before.key.name}" }
+            }
+            steps[j].following = .Some(i)
+            steps[i].prior = .Some(j)
+            break
+        }
+    }
+    for step in mut steps {
+        if temporary && !step.restore_blocker.is_empty() {
+            fail Error { message: "cannot restore ${step.before.key.name}: ${step.restore_blocker}" }
+        }
+        if is_level(step.before.key.name) {
+            let bound = bind_level(ctl, step)?
+            step.level = .Some(bound)
+        }
+        let detail = level_warning(step)?
+        if !detail.is_empty() { warning.push("$detail. ") }
+    }
+    Review { card: card.clone(), endpoints: endpoints(ctl, card)?, steps,
+             description: description.clone(), temporary, warning }
+}
+
+fn render_review(review: Review) -> str needs { Mixer } fails { Error } {
+    let card = review.card
+    let output = "hw:${card.index} (${card.slot}) [${card.id}] ${card.codec}\n${review.description}"
+    let changed = false
+    let caches = false
+    for step in review.steps {
+        if step.before.key.name == "FX: Equalizer Preset Switch" || step.before.key.name == "AE-5: Sound Filter" { caches = true }
+        if !step.restore_blocker.is_empty() {
+            output.push("Warning: recovery will not reactivate ${step.before.key.name}: ${step.restore_blocker}\n")
+        }
+        output.push("${key_text(step.before.key)?}: ${display(step.before)}")
+        if step.before != step.after { changed = true; output.push(" -> ${display(step.after)}") }
+        else { output.push(" (unchanged)") }
+        if step.level is .Some(level) {
+            if !level.scale.unknown.is_empty() {
+                output.push(" dB=unknown (${level.scale.unknown})")
+            } else {
+                for i in 0..level.before.len() {
+                    output.push(" ch$i dB=${db_text(level.before[i])}")
+                    if level.after[i] != level.before[i] { output.push(" -> ${db_text(level.after[i])}") }
+                }
+            }
+        }
+        output.push("\n")
+    }
+    if caches { output.push("Filter and EQ readback may be stale. Verify physical response and return independently.\n") }
+    if !review.warning.is_empty() {
+        output.push("Warning: ${review.warning}Review levels before using --accept-levels.\n")
+    }
+    if !changed {
+        output.push("No mixer changes requested.\n")
+    } else if review.temporary {
+        output.push("Verify and restore the original values under lock on return.\n")
+    } else {
+        output.push("Keep requested changes. On failure, return to the reviewed values where safe.\n")
+    }
+    output
+}
+
+// Review runs on the existing read-only descriptor. No lock or writable
+// descriptor is held while the operator decides.
+fn confirm(report: str, phrase: str, binding: ReviewFile) needs { std.sys.Stdio, std.sys.Random } fails { Error } {
+    if !binding.expect && !std.sys.Stdio.is_tty(0) { fail Error { message: "confirmation requires a terminal" } }
+    let answer = phrase.clone()
+    if binding.expect {
+        let fresh = std.sys.Random.bytes(8) catch {
+            std.os.Errno { code } => fail Error { message: "review challenge failed (errno $code)" }
+        }
+        answer.push(" ${std.enc.hex_str(fresh)}")
+    }
+    let response = std.bytes.Bytes.new()
+    try {
+        std.sys.Stdio.write_out_no_sigpipe("Review this operation\n$report\nType $answer to confirm, anything else to cancel.\n")?
+        let n = std.sys.Stdio.read_in_max(mut response, 32)?
+        if n == 0 { fail Error { message: "canceled (end of input)" } }
+        if response.to_str()? != "$answer\n" { fail Error { message: "canceled" } }
+    } catch {
+        std.sys.IoError { .. } => fail Error { message: "confirmation I/O failed" },
+        std.Malformed { .. } => fail Error { message: "canceled (invalid response)" },
+        _ => ?
+    }
+}
+
+fn verify_level(ctl: u64, step: Change) needs { Alsa, Mixer } fails { Error } {
+    if step.level is .Some(bound) && bind_level(ctl, step)? != bound {
+        fail Error { message: "level scale conflict on ${step.before.key.name}" }
+    }
+}
+
+fn verify_review(ctl: u64, review: Review) needs { std.sys.Fs, Alsa, Mixer } fails { Error } {
+    validate_card(ctl, review.card)?
+    if endpoints(ctl, review.card)? != review.endpoints { fail Error { message: "endpoint inventory changed" } }
+    for step in review.steps {
+        if step.prior.is_some() { continue }
+        verify(ctl, step.before, "review", .Observe)?
+        verify_level(ctl, step)?
+    }
+}
+
+fn authorize(ctl: u64, review: Review, acknowledge: bool, binding: ReviewFile, expected: str)
+    needs { std.sys.Random, std.os.Libc, FileOwner, std.sys.Stdio, std.sys.Fs, Alsa, Mixer } fails { Error } {
+    let report = render_review(review)?
+    if !review.warning.is_empty() && !acknowledge { fail Error { message: report } }
+    confirm(report, if acknowledge { "APPLY LEVELS" } else { "APPLY" }, binding)?
+    if binding.expect { compare_review(binding.path, expected)? }
+    verify_review(ctl, review) catch {
+        Error { message } => fail Error { message: "stale review: $message" }
+    }
+}

@@ -1,0 +1,92 @@
+namespace ae7
+
+@derive(Eq, std.Json)
+pub struct Endpoint {
+    device: i32
+    capture: bool
+    name: str
+    available: u32
+    total: u32
+}
+
+fn endpoints(ctl: u64, card: Card) -> Vec<Endpoint> needs { Alsa } fails { Error } {
+    let result = Vec.new<Endpoint>()
+    let info: u64 = 0
+    check(Alsa.new_pcm(mut info), "allocate PCM info")?
+    defer Alsa.free_pcm(info)
+    let device: i32 = -1
+    loop {
+        let previous = device
+        check(Alsa.next_device(ctl, mut device), "enumerate PCM")?
+        if device == -1 { break }
+        if device <= previous || device > 255 { fail Error { message: "invalid PCM device" } }
+        for stream in 0..2 {
+            Alsa.pcm_set_device(info, device.to_u32())
+            Alsa.pcm_set_subdevice(info, 0)
+            Alsa.pcm_set_stream(info, stream.to_i32())
+            let rc = Alsa.pcm_info(ctl, info)
+            if rc == -2 { continue } // ENOENT for an absent direction
+            check(rc, "PCM info device $device stream $stream")?
+            if Alsa.pcm_card(info) != card.index || Alsa.pcm_device(info) != device.to_u32() ||
+               Alsa.pcm_subdevice(info) != 0 || Alsa.pcm_stream(info) != stream.to_i32() {
+                fail Error { message: "PCM inventory identity mismatch for device $device stream $stream" }
+            }
+            result.push(Endpoint {
+                device, capture: stream == 1, name: decode(Alsa.pcm_name(info))?,
+                available: Alsa.available(info), total: Alsa.total(info)
+            })
+        }
+    }
+    result
+}
+
+fn watch(ctl: u64, ms: i32) -> str needs { Alsa } fails { Error } {
+    // hw has a single fd. Handle a bare POLLHUP even if POLLIN is unset.
+    let fd = PollFd { fd: -1, events: 0, revents: 0 }
+    let count = Alsa.descriptors(ctl, mut fd, 1)
+    check(count, "watch descriptor")?
+    if count != 1 { fail Error { message: "missing watch descriptor" } }
+    let ready = Alsa.poll(mut fd, 1, ms) catch {
+        std.os.Errno { .. } => fail Error { message: "poll failed" }
+    }
+    if ready == 0 { return "watch timeout ($ms ms)\n" }
+    if (fd.revents & 56) != 0 { fail Error { message: "ALSA disconnected" } }
+    let event: u64 = 0
+    check(Alsa.new_event(mut event), "allocate event")?
+    defer Alsa.free_event(event)
+    let rc = Alsa.receive(ctl, event)
+    check(rc, "read event")?
+    if rc == 0 { fail Error { message: "ALSA disconnected" } }
+    if Alsa.event_type(event) != 0 { fail Error { message: "unknown event type" } }
+    "event ${decode(Alsa.event_name(event))?} mask=${Alsa.event_mask(event)}\n"
+}
+
+fn status(card: Card, ctl: u64, ms: i32, levels: bool) -> str needs { Alsa, Mixer, std.sys.Fs } fails { Error } {
+    if ms > 0 { check(Alsa.subscribe(ctl, 1), "subscribe to ALSA events")? }
+    let out = "Sound Blaster AE-7 (SB1800)  hw:${card.index} [${card.id}]\n"
+    out.push("PCI ${card.slot} 1102:0010 subsystem 1102:0081 snd_hda_intel\n")
+    out.push("Codec ${card.codec} 0x11020011 snd_hda_codec_ca0132\n")
+    out.push("DSP state unknown (boot log required). Firmware ctefx.bin")
+    if (std.sys.Fs.exists("/lib/firmware/ctefx.bin") ?? false) ||
+       (std.sys.Fs.exists("/lib/firmware/ctefx.bin.zst") ?? false) ||
+       (std.sys.Fs.exists("/lib/firmware/ctefx.bin.xz") ?? false) {
+        out.push(" present on disk\n")
+    } else { out.push(" presence unknown\n") }
+    for ep in endpoints(ctl, card)? {
+        let direction = if ep.capture { "capture" } else { "playback" }
+        out.push("$direction hw:${card.index},${ep.device} ${ep.name} available=${ep.available}/${ep.total}\n")
+    }
+    if ms > 0 { out.push("Mixer initial snapshot (refresh after an event)\n") }
+    let controls = inventory(ctl)?
+    for c in controls { out.push(describe(c)?) }
+    if levels {
+        for c in controls {
+            if c.key.iface == 2 && (c.kind == 2 || c.kind == 6) {
+                out.push(level_rows(ctl, c)?)
+            }
+        }
+    }
+    if ms > 0 { out.push(watch(ctl, ms)?) }
+    recheck(card)?
+    out
+}

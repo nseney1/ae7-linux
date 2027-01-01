@@ -1,0 +1,156 @@
+namespace ae7
+
+// The card and both module jacks share the driver's Headphone route.
+// A declared connector never establishes the actual physical destination.
+@derive(Copy)
+enum Connector { CardJack, ModuleInner, ModuleLarge }
+
+fn connector_label(jack: Connector) -> str {
+    match jack {
+        .CardJack => "card headphone jack",
+        .ModuleInner => "SB1521 inner 3.5 mm jack",
+        .ModuleLarge => "SB1521 6.3 mm jack"
+    }
+}
+
+fn processing_guards(controls: [Control], mut steps: Vec<Change>) fails { Error } {
+    let _ = snapshot_eq(controls)?
+    eq_guards(controls, mut steps)?
+    for effect in ["Surround", "Crystalizer", "Dialog Plus", "Smart Volume", "X-Bass"] {
+        guard_once(controls, "FX: $effect Playback Switch", 1, mut steps)?
+        guard_once(controls, "FX: $effect Playback Volume", 2, mut steps)?
+    }
+    guard_once(controls, "FX: X-Bass Crossover Playback Volume", 2, mut steps)?
+    guard_once(controls, "FX: Smart Volume Setting", 3, mut steps)?
+    guard_once(controls, "AE-5: Sound Filter", 3, mut steps)?
+    for step in steps {
+        let c = step.before
+        let name = c.key.name
+        if name.starts_with("FX: ") || name == "Enable OutFX Playback Switch" {
+            if c.count != 1 { fail Error { message: "incompatible count for $name" } }
+            let low: i64 = if name == "FX: X-Bass Crossover Playback Volume" { 1 } else { 0 }
+            if c.kind == 2 && (c.low != low || c.high != 100 || c.step != 1) {
+                fail Error { message: "incompatible effect scale for $name" }
+            }
+        }
+    }
+}
+
+// Do not expose the route while changing it. Only resume the exact
+// reviewed channels. The reverse journal therefore mutes before restoring
+// the prior effects and route, and verifies dependencies before unmuting.
+fn muted_switch(steps: [Change]) -> Vec<Change> fails { Error } {
+    let changing = false
+    for step in steps {
+        if step.before != step.after { changing = true }
+    }
+    if !changing { return steps.to_vec() }
+    let result = Vec.with_capacity<Change>(steps.len() + 1)
+    for step in steps {
+        if step.before.key.name != "Master Playback Switch" { continue }
+        if step.before != step.after { fail Error { message: "conflicting Master switch request" } }
+        let mute = step.clone()
+        for i in 0..mute.mask.len() {
+            mute.mask[i] = true
+            mute.after.values[i] = 0
+        }
+        result.push(mute)
+    }
+    if result.len() != 1 { fail Error { message: "missing unique Master switch guard" } }
+    for step in steps {
+        if step.before.key.name != "Master Playback Switch" { result.push(step.clone()) }
+    }
+    let resume = result[0].clone()
+    resume.before = result[0].after.clone()
+    resume.after = result[0].before.clone()
+    result.push(resume)
+    result
+}
+
+fn reference_blocker(steps: [Change]) -> str fails { Error } {
+    for step in steps {
+        if step.prior.is_some() { continue }
+        let name = step.before.key.name
+        if name == "AE-5: Headphone Gain" && !level_warning(step)?.is_empty() {
+            return "cached gain must have the known Low label"
+        }
+        if name == "Master Playback Switch" || name == "Front Playback Switch" {
+            for value in step.before.values {
+                if value == 0 { return "$name already muted" }
+            }
+        }
+        if step.level is .Some(level) {
+            if !level.scale.unknown.is_empty() { return "unknown reference scale for $name" }
+            for db in level.before {
+                if db == -9999999 { return "$name already muted" }
+                if db > 0 { return "$name above 0 dB" }
+                if name == "Master Playback Volume" && db == 0 { return "attenuate Master before reference" }
+            }
+        }
+    }
+    ""
+}
+
+pub fn reference(args: [str], comparing: bool, card: Card, readonly: u64, paths: [Endpoint], controls: [Control], binding: ReviewFile)
+    -> str needs { std.sys.Random, std.os.Libc, FileOwner, Alsa, Mixer, Writer, Interrupt, Pcm, Receiver, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let usage = if comparing { "usage: ae7 pcm compare OUTLET PURPOSE RENDERER TRIAL [source options] [--apply]" }
+                else { "usage: ae7 pcm reference direct|sb1521-3.5|sb1521-6.3 manual|auto [--rate RATE --format FORMAT | --material FILE RATE FORMAT FRAMES] [--apply]" }
+    let apply = !args.is_empty() && args[args.len() - 1] == "--apply"
+    let end = if apply { args.len() - 1 } else { args.len() }
+    let minimum: u64 = if comparing { 4 } else { 2 }
+    if end < minimum { fail Error { message: usage } }
+    let material = end >= minimum + 5 && args[end - 5] == "--material"
+    let extended = !material && end >= minimum + 4 && args[end - 4] == "--rate" && args[end - 2] == "--format"
+    let offset = if material { end - 5 } else if extended { end - 4 } else { end }
+    if !comparing && offset != 2 { fail Error { message: usage } }
+    if material && !binding.path.is_empty() { fail Error { message: "file playback is terminal only" } }
+    let jack: Connector = match args[0] {
+        "direct" => .CardJack, "sb1521-3.5" => .ModuleInner, "sb1521-6.3" => .ModuleLarge,
+        _ => fail Error { message: usage }
+    }
+    let mode = if comparing { "manual" } else { args[1].clone() }
+    let selection: Output = match mode {
+        "manual" => .Headphones, "auto" => .Automatic, _ => fail Error { message: usage }
+    }
+    let trial = if comparing { comparison(args[1..offset], controls)? } else {
+        Audition { intents: [Intent.Effect { name: "Enable OutFX Playback Switch", value: "off" }],
+                   description: "Reference with OutFX off.\n" }
+    }
+    let rate = if material { args[offset + 2].clone() } else if extended { args[offset + 1].clone() } else { "48000" }
+    let format = if material || extended { args[offset + 3].clone() } else { "S16_LE" }
+    let label = if material && format == "S24_IN32_LE" { "S32_LE" } else { format.clone() }
+    let plan = transfer_plan("stereo", rate, label, paths, Timing { apply })?
+    let report = "${trial.description}${connector_label(jack)} (connection unverified) selection=$mode\n"
+    if selection == .Automatic { report.push("Auto detection may select speakers. Verify both paths externally.\n") }
+    report.push("Use only this connector. Lower levels and keep headphones off your ears.\n")
+    report.push("DSP bypass unverified. Loudness and inactive outputs unverified.\n")
+    report.push("${pcm_id(card, plan.streams[0])} $rate Hz $label stereo period=${plan.period} buffer=${plan.buffer}\n")
+    let source = Program {}
+    if material {
+        source = selected_material(args[offset + 1], format, args[offset + 4], plan.rate)?
+        report.push(material_text(source, plan))
+    } else {
+        report.push("1 s total, left then right, 0.5 s per slot, peak 32/32768\n")
+    }
+    trial.intents.push(.Route(selection))
+    let steps = resolve(trial.intents, controls)?
+    guard_mirror(controls, mut steps)?
+    processing_guards(controls, mut steps)?
+    guard_once(controls, "Input Source", 3, mut steps)?
+    let ordered = muted_switch(steps)?
+    let review = prepare_review(readonly, card, move ordered, report, true)?
+    if review.endpoints != paths.to_vec() { fail Error { message: "stale reference endpoints" } }
+    let blocker = reference_blocker(review.steps)?
+    if !blocker.is_empty() { review.description.push("Blocked: $blocker\n") }
+    let profile_data = if trial.file is .Some(input) { input.data.clone() } else { "" }
+    let expected = constrain(binding, review, profile_data)?
+    if !apply { return "Preview (no PCM open)\n${render_review(review)?}" }
+    if !blocker.is_empty() { fail Error { message: "reference blocked: $blocker" } }
+    authorize(readonly, review, false, binding, expected)?
+    if trial.file is .Some(file) { verify_profile(file)? }
+    verify_program(source)?
+    let meter = Meter {}
+    report.push(run_streams(readonly, review, plan, 32, source, mut meter)?)
+    report.push("Verified mixer readback and restored original settings. Confirm the physical path separately.\n")
+    report
+}

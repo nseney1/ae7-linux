@@ -1,0 +1,77 @@
+namespace ae7
+
+// ALSA uses signed long hundredths of a dB on Linux x86-64. Keep these
+// separate from raw control steps, amplifier gain and acoustic measurements.
+@derive(Eq, std.Json)
+struct Scale {
+    low: i64 = 0
+    high: i64 = 0
+    unknown: str = ""
+}
+
+fn db_text(db: i64) -> str {
+    if db == -9999999 { return "mute" } // SND_CTL_TLV_DB_GAIN_MUTE
+    let sign = if db < 0 { "-" } else if db > 0 { "+" } else { "" }
+    let magnitude = if db < 0 { -db } else { db }
+    let fraction = magnitude % 100
+    let pad = if fraction < 10 { "0" } else { "" }
+    "$sign${magnitude / 100}.$pad$fraction"
+}
+
+fn read_scale(ctl: u64, id: u64, c: Control) -> Scale needs { Alsa, Mixer } fails { Error } {
+    if !c.tlv || c.kind != 2 { return Scale { unknown: "no readable scale" } }
+    let key = key_text(c.key)?
+    let low: i64 = 0
+    let high: i64 = 0
+    Mixer.clear_numid(id, 0)
+    let rc = Mixer.db_range(ctl, id, mut low, mut high)
+    // A readable TLV can describe something other than a dB scale.
+    if rc == -22 || rc == -6 || rc == -95 { return Scale { unknown: "unsupported scale" } }
+    check(rc, "read dB range $key")?
+    if low < -9999999 || low > high || high > 2147483647 || c.low > c.high {
+        fail Error { message: "invalid dB range for $key" }
+    }
+    Scale { low, high }
+}
+
+fn convert_db(ctl: u64, id: u64, c: Control, scale: Scale, raw: i64) -> i64
+    needs { Alsa, Mixer } fails { Error } {
+    let key = key_text(c.key)?
+    if raw < c.low || raw > c.high || !scale.unknown.is_empty() {
+        fail Error { message: "cannot convert $key raw=$raw" }
+    }
+    let db: i64 = 0
+    Mixer.clear_numid(id, 0)
+    check(Mixer.to_db(ctl, id, raw, mut db), "convert dB $key")?
+    if db < scale.low || db > scale.high || (db == -9999999 && raw != c.low) {
+        fail Error { message: "invalid dB conversion for $key raw=$raw" }
+    }
+    db
+}
+
+fn level_rows(ctl: u64, c: Control) -> str needs { Alsa, Mixer } fails { Error } {
+    let key = key_text(c.key)?
+    if c.values.is_empty() { return "LEVEL $key raw=unknown dB=unknown (unavailable)\n" }
+    let id = target_id(c.key)?
+    defer Mixer.free_id(id)
+    let scale = read_scale(ctl, id, c)?
+    let rows = ""
+    for channel in 0..c.values.len() {
+        let raw = c.values[channel]
+        rows.push("LEVEL $key channel=$channel raw=$raw dB=")
+        if raw < c.low || raw > c.high {
+            rows.push("unknown (outside range)\n")
+        } else if !scale.unknown.is_empty() {
+            rows.push("unknown (${scale.unknown})\n")
+        } else {
+            let db = convert_db(ctl, id, c, scale, raw)?
+            rows.push("${db_text(db)} range=${db_text(scale.low)}..${db_text(scale.high)}\n")
+        }
+    }
+    // Conversion queries resolve metadata independently. Discard a mixed
+    // observation if a competing change invalidated the original snapshot.
+    if c.tlv && read_control(ctl, id, .Observe)? != c {
+        fail Error { message: "level metadata changed for $key" }
+    }
+    rows
+}

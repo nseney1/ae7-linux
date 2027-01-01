@@ -1,0 +1,93 @@
+namespace ae7
+
+// Linux x86-64 ABI. Opaque ALSA pointers occupy one machine word.
+// The caller owns each successful allocation and pairs it with a defer.
+pub extern service Alsa {
+    fn error(rc: i32) -> std.ffi.CStr = "snd_strerror"
+    fn parse(mut config: u64, @ptr text: [u8], size: u64) -> i32 = "snd_config_load_string"
+    fn delete(config: u64) -> i32 = "snd_config_delete"
+    fn open(mut ctl: u64, name: std.ffi.CStr, mode: i32, config: u64) -> i32 = "snd_ctl_open_lconf"
+    fn close(ctl: u64) -> i32 = "snd_ctl_close"
+    fn kind(ctl: u64) -> i32 = "snd_ctl_type"
+    fn new_card(mut info: u64) -> i32 = "snd_ctl_card_info_malloc"
+    fn free_card(info: u64) = "snd_ctl_card_info_free"
+    fn card(ctl: u64, info: u64) -> i32 = "snd_ctl_card_info"
+    fn index(info: u64) -> i32 = "snd_ctl_card_info_get_card"
+    fn id(info: u64) -> std.ffi.CStr = "snd_ctl_card_info_get_id"
+    fn driver(info: u64) -> std.ffi.CStr = "snd_ctl_card_info_get_driver"
+
+    fn new_pcm(mut info: u64) -> i32 = "snd_pcm_info_malloc"
+    fn free_pcm(info: u64) = "snd_pcm_info_free"
+    fn next_device(ctl: u64, mut number: i32) -> i32 = "snd_ctl_pcm_next_device"
+    fn pcm_set_device(info: u64, number: u32) = "snd_pcm_info_set_device"
+    fn pcm_set_subdevice(info: u64, number: u32) = "snd_pcm_info_set_subdevice"
+    fn pcm_set_stream(info: u64, stream: i32) = "snd_pcm_info_set_stream"
+    fn pcm_info(ctl: u64, info: u64) -> i32 = "snd_ctl_pcm_info"
+    fn pcm_card(info: u64) -> i32 = "snd_pcm_info_get_card"
+    fn pcm_device(info: u64) -> u32 = "snd_pcm_info_get_device"
+    fn pcm_subdevice(info: u64) -> u32 = "snd_pcm_info_get_subdevice"
+    fn pcm_stream(info: u64) -> i32 = "snd_pcm_info_get_stream"
+    fn pcm_name(info: u64) -> std.ffi.CStr = "snd_pcm_info_get_name"
+    fn available(info: u64) -> u32 = "snd_pcm_info_get_subdevices_avail"
+    fn total(info: u64) -> u32 = "snd_pcm_info_get_subdevices_count"
+
+    fn new_event(mut event: u64) -> i32 = "snd_ctl_event_malloc"
+    fn free_event(event: u64) = "snd_ctl_event_free"
+    fn subscribe(ctl: u64, enable: i32) -> i32 = "snd_ctl_subscribe_events"
+    fn descriptors(ctl: u64, mut fd: PollFd, count: u32) -> i32 = "snd_ctl_poll_descriptors"
+    fn poll(mut fd: PollFd, count: u64, ms: i32) -> i32 fails { std.os.Errno } = "poll"
+    fn receive(ctl: u64, event: u64) -> i32 = "snd_ctl_read"
+    fn event_type(event: u64) -> i32 = "snd_ctl_event_get_type"
+    fn event_name(event: u64) -> std.ffi.CStr = "snd_ctl_event_elem_get_name"
+    fn event_mask(event: u64) -> u32 = "snd_ctl_event_elem_get_mask"
+}
+
+@repr(C)
+@derive(Copy)
+struct PollFd { fd: i32, events: i16, revents: i16 }
+
+fn decode(value: std.ffi.CStr) -> str fails { Error } {
+    value.to_str() catch {
+        std.Malformed { .. } => fail Error { message: "invalid UTF-8 from ALSA" }
+    }
+}
+
+fn check(rc: i32, action: str) needs { Alsa } fails { Error } {
+    if rc < 0 { fail Error { message: "$action: ${decode(Alsa.error(rc))?} ($rc)" } }
+}
+
+fn discard_config(config: u64) needs { Alsa } {
+    let _ = Alsa.delete(config)
+}
+
+fn close_on_error(ctl: u64) needs { Alsa } {
+    let _ = Alsa.close(ctl)
+}
+
+fn open_card(card: Card, writable: bool) -> u64 needs { Alsa, std.sys.Fs } fails { Error } {
+    // A private numeric hw definition avoids all system/user plugins and name searches.
+    let config: u64 = 0
+    let text = std.bytes.of_str("ctl.ae7 { type hw card ${card.index} }")
+    check(Alsa.parse(mut config, text, text.len()), "ALSA hardware config")?
+    defer discard_config(config)
+    let ctl: u64 = 0
+    // SND_CTL_NONBLOCK, plus SND_CTL_READONLY unless applying a plan.
+    let mode: i32 = if writable { 1 } else { 5 }
+    check(Alsa.open(mut ctl, c"ae7", mode, config), "open hw:${card.index}")?
+    errdefer close_on_error(ctl)
+    validate_card(ctl, card)?
+    ctl
+}
+
+fn validate_card(ctl: u64, card: Card) needs { Alsa, std.sys.Fs } fails { Error } {
+    if Alsa.kind(ctl) != 0 { fail Error { message: "expected ALSA hardware" } }
+    let info: u64 = 0
+    check(Alsa.new_card(mut info), "allocate card info")?
+    defer Alsa.free_card(info)
+    check(Alsa.card(ctl, info), "ALSA card info")?
+    if Alsa.index(info) != card.index || decode(Alsa.id(info))? != card.id ||
+        decode(Alsa.driver(info))? != "HDA-Intel" {
+        fail Error { message: "ALSA identity changed" }
+    }
+    recheck(card)?
+}

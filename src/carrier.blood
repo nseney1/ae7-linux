@@ -1,0 +1,94 @@
+namespace ae7
+
+// Finite, continuous IEC 61937-3 AC-3 bursts. Keep the exact bytes, never
+// decode them to signed samples or feed them through a gain or a meter.
+@derive(Eq)
+struct Carrier {
+    data: Vec<u8>
+    stamp: std.sys.Stat
+    decoder: Decoder
+    bitrate: u64
+}
+
+fn burst_preamble(data: [u8]) -> bool {
+    data.len() >= 4 && data[0] == 0x72 && data[1] == 0xf8 && data[2] == 0x1f && data[3] == 0x4e
+}
+
+// ETSI TS 102 366, AC-3 error detection. Words are little endian on this
+// carrier. Visit the original syncframe bytes in order within each word.
+fn ac3_crc(section: [u8]) -> u32 {
+    let crc: u32 = 0
+    for i in 0..section.len() {
+        crc = crc ^ (section[i ^ 1].to_u32() * 256)
+        for _ in 0..8 {
+            let top = (crc & 0x8000) != 0
+            crc = (crc * 2) & 0xffff
+            if top { crc = crc ^ 0x8005 }
+        }
+    }
+    crc
+}
+
+fn ac3_burst(data: [u8], decoder: Decoder) -> u64 fails { Error } {
+    if data.len() != 6144 || !burst_preamble(data) {
+        fail Error { message: "invalid IEC 61937 preamble" }
+    }
+    if data[4] == 3 { fail Error { message: "IEC 61937 pause bursts unsupported" } }
+    // One main audio service (bsmod 0), no error flag or substream.
+    if data[4] != 1 || data[5] != 0 { fail Error { message: "unsupported IEC 61937 type" } }
+    if data[8] != 0x77 || data[9] != 0x0b { fail Error { message: "invalid AC-3 sync" } }
+    if data[12] != 0x40 { fail Error { message: "unsupported AC-3 service or bitstream version" } }
+    // fscod=0. At 48 kHz each pair of frmsizecod entries has the same
+    // size in bytes (32 ms * kbit/s / 8), with no alternating padding.
+    let code = data[13].to_u64()
+    if code >= 64 { fail Error { message: "AC-3 requires 48000 Hz" } }
+    let rates = [32u64, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640]
+    if code / 2 >= rates.len() { fail Error { message: "invalid AC-3 frame size code" } }
+    let bitrate = rates[code / 2]
+    let size = bitrate * 4
+    if data[6].to_u64() + data[7].to_u64() * 256 != size * 8 {
+        fail Error { message: "AC-3 payload length disagrees with frame size" }
+    }
+    // The LFE bit follows dsurmod in 2/0, cmixlev and surmixlev in 3/2.
+    let mode = data[15]
+    let stereo = (mode & 0xe4) == 0x40
+    let surround = (mode & 0xe1) == 0xe1
+    if !(stereo && decoder == .Stereo) && !(surround && decoder == .Surround) {
+        fail Error { message: "AC-3 channel layout mismatch" }
+    }
+    let split = 8 + size * 5 / 8
+    if ac3_crc(data[10..split]) != 0 { fail Error { message: "invalid AC-3 CRC1" } }
+    if ac3_crc(data[split..8 + size]) != 0 { fail Error { message: "invalid AC-3 CRC2" } }
+    for i in (8 + size)..6144 {
+        if data[i] != 0 { fail Error { message: "nonzero burst padding" } }
+    }
+    bitrate
+}
+
+fn read_carrier(path: str, decoder: Decoder) -> Carrier needs { std.sys.Fs } fails { Error } {
+    try {
+        let stamp = std.sys.Fs.stat(path)?
+        if stamp.kind != .File { fail Error { message: "expected regular optical source" } }
+        if stamp.len > 312 * 6144 { fail Error { message: "optical source exceeds 312 bursts" } }
+        if stamp.len == 0 || stamp.len % 6144 != 0 {
+            fail Error { message: "expected whole 6144-byte bursts" }
+        }
+        let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move file)?
+        if std.sys.Fs.stat_fd(file)? != stamp { fail Error { message: "optical source changed while opening" } }
+        let data = std.sys.Fs.read_exact_at(file, 0, stamp.len)?
+        if std.sys.Fs.stat_fd(file)? != stamp { fail Error { message: "optical source changed while reading" } }
+        let bitrate: u64 = 0
+        for n in 0..(stamp.len / 6144) {
+            let rate = ac3_burst(data[n * 6144..(n + 1) * 6144], decoder) catch {
+                Error { message } => fail Error { message: "burst ${n + 1}: $message" }
+            }
+            if n != 0 && bitrate != rate { fail Error { message: "AC-3 bitrate changed" } }
+            bitrate = rate
+        }
+        Carrier { stamp, data, decoder, bitrate }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "cannot read optical source: $kind" },
+        _ => ?
+    }
+}

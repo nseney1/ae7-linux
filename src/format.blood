@@ -1,0 +1,106 @@
+namespace ae7
+
+// A description of one configured direction. All negotiated quantities
+// reported from the request have already been checked against readback.
+struct Layout {
+    width: i32
+    storage: i32
+    subformat: i32
+    bits: i32
+    conflict: bool
+    positions: Vec<i64>
+}
+
+// Resolve the PCM channel map by the full control key on the already
+// verified card. No plugin, second device lookup or PCM open is involved.
+fn channel_map(ctl: u64, ep: Endpoint, channels: u32) -> Vec<i64>
+    needs { Alsa, Mixer } fails { Error } {
+    let name = if ep.capture { "Capture Channel Map" } else { "Playback Channel Map" }
+    let key = Key { iface: 3, name, index: 0, device: ep.device.to_u32(), subdevice: 0 }
+    let id = target_id(key)?
+    defer Mixer.free_id(id)
+    let info: u64 = 0
+    check(Mixer.new_info(mut info), "allocate channel map info")?
+    defer Mixer.free_info(info)
+    Mixer.info_id(info, id)
+    let rc = Mixer.info(ctl, info)
+    if rc == -2 { return [] }
+    check(rc, "channel map info")?
+    let c = read_control(ctl, id, .Observe)?
+    if c.user || c.kind != 2 { fail Error { message: "invalid channel map metadata" } }
+    if c.values.is_empty() { return [] }
+    let count = channels.to_u64()
+    if c.values.len() < count { fail Error { message: "channel map count mismatch" } }
+    let result = Vec.new<i64>()
+    let unknown = true
+    for i in 0..c.values.len() {
+        let pos = c.values[i]
+        if i < count {
+            if pos != 0 { unknown = false }
+            result.push(pos)
+        } else if pos != 0 { fail Error { message: "channel map count mismatch" } }
+    }
+    if unknown { return [] }
+    result
+}
+
+fn read_layout(p: u64, plan: ProbePlan, ctl: u64, ep: Endpoint) -> Layout
+    needs { Pcm, Alsa, Mixer } fails { Error } {
+    let access: i32 = -1
+    check(Pcm.get_access(p, mut access), "read PCM access")?
+    if access != 3 { fail Error { message: "PCM access readback mismatch" } }
+    let width = Pcm.width(plan.format)
+    let storage = Pcm.storage(plan.format)
+    check(width, "read PCM format width")?
+    check(storage, "read PCM storage width")?
+    let expected: i32 = match plan.label { "S16_LE" => 16, "S24_LE" => 24, _ => 32 }
+    if width != expected { fail Error { message: "format width mismatch: $width" } }
+    if storage != (if expected == 16 { 16 } else { 32 }) {
+        fail Error { message: "storage width mismatch: $storage" }
+    }
+    let subformat: i32 = -1
+    check(Pcm.get_subformat(p, mut subformat), "read PCM subformat")?
+    let bits = Pcm.bits(p)
+    check(bits, "read significant PCM bits")?
+    if bits > width { fail Error { message: "invalid significant bits $bits for ${plan.label}" } }
+    let specified: i32 = match subformat { 1 => width, 2 => 20, 3 => 24, _ => 0 }
+    let conflict = specified > width || (specified > 0 && bits > 0 && specified != bits)
+    Layout { width, storage, subformat, bits, conflict, positions: channel_map(ctl, ep, plan.channels)? }
+}
+
+fn actual_layout(plan: ProbePlan, layout: Layout) -> str {
+    let map = Vec.new<str>()
+    for value in layout.positions {
+        map.push(match value {
+            0 => "unknown", 1 => "NA", 2 => "MONO", 3 => "FL", 4 => "FR", 5 => "RL",
+            6 => "RR", 7 => "FC", 8 => "LFE", 9 => "SL", 10 => "SR", _ => "position($value)"
+        })
+    }
+    let labels = if map.is_empty() { "unknown" } else { std.text.join(map, ",") }
+    let sub = match layout.subformat {
+        0 => "STD", 1 => "MSBITS_MAX", 2 => "MSBITS_20", 3 => "MSBITS_24",
+        _ => "unknown(${layout.subformat})"
+    }
+    let bits = if layout.bits == 0 { "unknown" } else { "${layout.bits}" }
+    let line = "actual ${plan.rate} Hz ${plan.label} ${plan.channels} channels access=RW_INTERLEAVED map=$labels"
+    line.push(" width=${layout.width} storage=${layout.storage} subformat=$sub significant bits=$bits")
+    line.push(" period=${plan.period} buffer=${plan.buffer} frames")
+    if layout.conflict { line.push(" conflicting precision metadata") }
+    line.push(" effective precision=unmeasured")
+    line
+}
+
+fn require_transfer_layout(layout: Layout) fails { Error } {
+    if layout.conflict || layout.subformat < 0 || layout.subformat > 3 {
+        fail Error { message: "unsupported or conflicting PCM subformat" }
+    }
+    if layout.width != layout.storage || (layout.width != 16 && layout.width != 32) {
+        fail Error { message: "unsupported PCM packing" }
+    }
+    let expected = [3i64, 4, 5, 6, 7, 8]
+    for i in 0..layout.positions.len() {
+        if i >= expected.len() || layout.positions[i] != expected[i] {
+            fail Error { message: "unexpected PCM channel map" }
+        }
+    }
+}

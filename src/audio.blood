@@ -1,0 +1,425 @@
+namespace ae7
+
+// EAGAIN consumes no frames. Do not recover or replay samples after an XRUN.
+priv fn transferred(rc: i64, requested: u64, action: str) -> u64 needs { Alsa } fails { Error } {
+    if rc == -11 { return 0 }
+    if rc == -32 { fail Error { message: "$action XRUN (-32) XRUNs=1" } }
+    if rc == -86 { fail Error { message: "$action suspended (-86)" } }
+    if rc == -19 { fail Error { message: "$action disconnected (-19)" } }
+    if rc < -2147483648 || rc > requested.to_i64() { fail Error { message: "invalid $action frame count" } }
+    if rc < 0 { check(rc.to_i32(), action)? }
+    rc.to_u64()
+}
+
+// Check for an underrun before drain can reset it. Linux starts a nonblocking
+// drain with EAGAIN. Observe the state transition to SETUP under our deadline.
+priv fn playback_finished(handle: u64, draining: bool) -> bool needs { Pcm, Alsa } fails { Error } {
+    match Pcm.state(handle) {
+        1 if draining => true, // SETUP
+        3 if !draining => { // RUNNING
+            let rc = Pcm.drain(handle)
+            if rc == -11 { return false }
+            let _ = transferred(rc.to_i64(), 0, "playback drain")?
+            true
+        },
+        4 => fail Error { message: "playback XRUN before drain completed XRUNs=1" },
+        5 if draining => false, // DRAINING
+        7 => fail Error { message: "playback suspended" },
+        8 => fail Error { message: "playback disconnected" },
+        state => fail Error { message: "unexpected playback state $state" },
+    }
+}
+
+// Each turn gives every ready direction one opportunity. Only accepted
+// frames reset its deadline. Drain gets its own budget at the first request.
+fn exchange(plan: ProbePlan, mut output: Flow, mut input: Flow, mut fds: Vec<PollFd>,
+            mut signal: Signal, mut meter: Meter, source: Program, mut monitor: OpticalMonitor)
+    needs { Pcm, Alsa, Mixer, Receiver, std.sys.Clock, Interrupt } fails { Error } {
+    let frames = if meter.limit == 0 { signal.frames } else { meter.limit }
+    let limit = (frames * 1000000000 + plan.rate.to_u64() - 1) / plan.rate.to_u64() + 1000000000
+    let start: u64 = 0
+    let next: u64 = 0
+    let lanes = MeterLanes {}
+    let timer = std.time.Timer.start()
+    if !input.done { check(Pcm.start(input.handle), "start capture")? }
+    while !output.done || !input.done {
+        let events = await_streams(mut fds, mut output, mut input, timer, limit)?
+        if (events & 4) != 0 {
+            if monitor.ctl != 0 {
+                check_optical(mut monitor)?
+                check_budget(output, input, timer.elapsed_ns(), limit)?
+            }
+            if !output.draining {
+                if output.frames == next {
+                    start = output.frames
+                    let block = if monitor.ctl != 0 {
+                        std.num.min(plan.buffer, 1536 - start % 1536)
+                    } else { signal.block }
+                    next = start + std.num.min(block, frames - start)
+                    if source.frames == 0 { fill_block(mut signal, start, next - start) }
+                }
+                let requested = next - output.frames
+                let first = meter.marker_channel.is_some() && output.frames == 0
+                if first { meter.start = capture_position(input, plan)? }
+                let rc = write_block(output.handle, signal, output.frames - start, requested, source, output.frames)
+                let n = transferred(rc, requested, "playback")?
+                output.frames = output.frames + n
+                if first && n != 0 {
+                    meter.end = capture_position(input, plan)?
+                    if meter.end < meter.start || meter.end - meter.start > 16 {
+                        fail Error { message: "uncertain capture start" }
+                    }
+                }
+                let now = timer.elapsed_ns()
+                check_budget(output, input, now, limit)?
+                if n == 0 { no_progress(mut output, now) }
+                else { progress(mut output, now) }
+            }
+            if output.frames == frames {
+                if !output.draining { progress(mut output, timer.elapsed_ns()) }
+                let finished = playback_finished(output.handle, output.draining)?
+                let now = timer.elapsed_ns()
+                check_budget(output, input, now, limit)?
+                if !finished && output.draining { no_progress(mut output, now) }
+                output.draining = !finished
+                output.done = finished
+            }
+        }
+        if (events & 1) != 0 {
+            let request = std.num.min(plan.period, frames - input.frames)
+            let n = read_block(input.handle, mut meter, mut lanes, request)?
+            input.frames = input.frames + n
+            let now = timer.elapsed_ns()
+            check_budget(output, input, now, limit)?
+            if n == 0 { no_progress(mut input, now) }
+            else { progress(mut input, now) }
+            if input.frames == frames {
+                input.done = true
+                check(Pcm.drop(input.handle), "stop capture")?
+            }
+        }
+    }
+    check_budget(output, input, timer.elapsed_ns(), limit)?
+    if input.handle != 0 { finish_meter(move lanes, mut meter) }
+}
+
+fn drop_detail(flow: Flow) -> str needs { Pcm, Alsa } {
+    if !flow.done {
+        check(Pcm.drop(flow.handle), "drop ${flow.name}") catch {
+            Error { message } => return "\n$message"
+        }
+    }
+    ""
+}
+
+linear struct Streams { playback: u64 = 0, capture: u64 = 0 }
+
+fn release_handles(playback: u64, capture: u64) -> str needs { Pcm, Alsa } {
+    let detail = ""
+    if capture != 0 { detail.push(pcm_close_detail(capture, "capture")) }
+    if playback != 0 { detail.push(pcm_close_detail(playback, "playback")) }
+    detail
+}
+
+fn close_streams(move streams: Streams) -> str needs { Pcm, Alsa } {
+    match streams {
+        Streams { playback, capture } => release_handles(playback, capture)
+    }
+}
+
+fn transfer_report(output: Flow, input: Flow, signal: Signal, meter: Meter) -> str {
+    let report = ""
+    if output.handle != 0 { report.push("playback frames=${output.frames} (physical mapping unverified)\n") }
+    if input.handle != 0 {
+        let full = if signal.wide { "2147483648" } else { "32768" }
+        report.push("capture frames=${input.frames} peak=${meter.peaks[0]},${meter.peaks[1]} of $full\n")
+        report.push("full-scale samples=${meter.rails[0]},${meter.rails[1]} zero samples=${meter.zeros[0]},${meter.zeros[1]}\n")
+    }
+    report
+}
+
+fn check_stream(cancel: i32, event: PollFd) needs { Interrupt, Alsa } fails { Error } {
+    check_cancel(cancel)?
+    let fd = event
+    let ready = Alsa.poll(mut fd, 1, 0) catch {
+        std.os.Errno { code } => fail Error { message: "monitor mixer (errno $code)" }
+    }
+    if ready > 0 { fail Error { message: "mixer event invalidated transfer" } }
+}
+
+fn guarded_transfer(review: Review, plan: ProbePlan, maps: [Vec<i64>], mut streams: Streams, peak: u64,
+                    source: Program, mut meter: Meter, cancel: i32)
+    -> str needs { Alsa, Mixer, Writer, Pcm, Receiver, Interrupt, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let output = watch_stream(streams.playback, "playback", 4, plan)?
+    let input = watch_stream(streams.capture, "capture", 1, plan)?
+    let count = 2 + output.fds.len() + input.fds.len()
+    let fds = Vec.filled<PollFd>(count, PollFd { fd: -1, events: 0, revents: 0 })
+    fds[0] = PollFd { fd: cancel, events: 1, revents: 0 }
+    let signal = prepare_signal(plan, streams.playback != 0, peak, source)
+    let written = Vec.with_capacity<u64>(review.steps.len())
+    let boundary = review.steps.len()
+    if source.carrier is .Some(carrier) {
+        if boundary != 4 || review.steps[3].before.key != mixer_key("IEC958 Playback Switch") ||
+           review.steps[3].before.values[0] != 0 || review.steps[3].after.values[0] != 1 {
+            fail Error { message: "missing optical switch transition" }
+        }
+        require_decoder(carrier.decoder)?
+        boundary = boundary - 1
+    }
+    let ctl = activate_until(review.card, review.steps, boundary, mut written, cancel)?
+    let played = try {
+        let monitor = OpticalMonitor {}
+        if source.carrier is .Some(carrier) {
+            monitor = optical_monitor(ctl, review.steps[boundary - 1].after, carrier.decoder)?
+        }
+        defer release_monitor(monitor)
+        if monitor.ctl != 0 {
+            // HDA samples AC_DIG1_NONAUDIO during prepare. Configure the
+            // hardware before any writes, then re-prepare with the switch
+            // still off and the non-audio bit held under lock.
+            check_optical(mut monitor)?
+            check_cancel(cancel)?
+            check(Pcm.prepare(streams.playback), "prepare non-audio carrier")?
+            check_optical(mut monitor)?
+            validate_pcm(streams.playback, review.card, plan.streams[0], 0)?
+            apply_interval(review.card, ctl, review.steps, boundary, review.steps.len(), mut written, cancel)?
+        }
+        check(Alsa.subscribe(ctl, 1), "subscribe to transfer guards")?
+        let event = PollFd { fd: -1, events: 0, revents: 0 }
+        if Alsa.descriptors(ctl, mut event, 1) != 1 || event.fd < 0 {
+            fail Error { message: "missing transfer guard descriptor" }
+        }
+        fds[1] = event
+        // A route write or a second duplex open can invalidate the
+        // negotiated map before event monitoring starts. Compare again
+        // while subscribed, including any loss or appearance of a map.
+        for i in 0..plan.streams.len() {
+            let ep = plan.streams[i]
+            if channel_map(ctl, ep, plan.channels)? != maps[i] {
+                let direction = if ep.capture { "capture" } else { "playback" }
+                fail Error { message: "$direction channel map changed after negotiation" }
+            }
+            if ep.capture { validate_pcm(streams.capture, review.card, ep, 1)? }
+            else { validate_pcm(streams.playback, review.card, ep, 0)? }
+        }
+        check_state(ctl, review.steps, review.steps.len(), .None, "transfer preflight")?
+        validate_card(ctl, review.card)?
+        try {
+            if meter.destination is .Some(dest) { check_destination(dest)? }
+            check_stream(cancel, event)?
+            exchange(plan, mut output, mut input, mut fds, mut signal, mut meter, source, mut monitor)?
+            check_stream(cancel, event)?
+        } catch {
+            Error { message } => {
+                let stopping = drop_detail(input)
+                stopping.push(drop_detail(output))
+                fail Error { message: "$message (playback=${output.frames} capture=${input.frames})$stopping" }
+            }
+        }
+        validate_card(ctl, review.card)?
+        check_state(ctl, review.steps, review.steps.len(), .None, "transfer readback")?
+        if monitor.ctl != 0 {
+            check_optical(mut monitor)?
+            "Transferred carrier frames=${output.frames}\n"
+        } else { transfer_report(output, input, signal, meter) }
+    }
+    // Close even if drop failed, before changing any route on the way back.
+    let cleanup = release_handles(streams.playback, streams.capture)
+    streams.playback = 0
+    streams.capture = 0
+    if !written.is_empty() {
+        finish_restore(review.card, ctl, review.steps, written) catch {
+            Error { message } => cleanup.push("\n$message")
+        }
+    }
+    cleanup.push(close_detail(ctl))
+    if played is .Err(original) { fail Error { message: "${original.message}$cleanup" } }
+    if !cleanup.is_empty() { fail Error { message: cleanup } }
+    played?
+}
+
+fn run_streams(readonly: u64, review: Review, plan: ProbePlan, peak: u64, source: Program, mut meter: Meter)
+    -> str needs { Alsa, Mixer, Writer, Pcm, Receiver, Interrupt, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let token = cancellation()?
+    let streams = Streams {}
+    let result = try {
+        let report = ""
+        let maps = Vec.with_capacity<Vec<i64>>(plan.streams.len())
+        for ep in plan.streams {
+            check_cancel(token.fd)?
+            if !ep.capture { check_mirror(readonly, review.steps)? }
+            let handle = open_pcm(review.card, ep)?
+            if ep.capture { streams.capture = handle }
+            else { streams.playback = handle }
+            check_cancel(token.fd)?
+            let layout = negotiate(handle, plan, readonly, ep)?
+            validate_pcm(handle, review.card, ep, if ep.capture { 1 } else { 0 })?
+            require_transfer_layout(layout)?
+            if ep.name == "CA0132 Digital" && layout.positions.is_empty() {
+                fail Error { message: "optical channel map unknown" }
+            }
+            if source.carrier.is_some() && (ep.name != "CA0132 Digital" || ep.capture ||
+               plan.streams.len() != 1 || plan.rate != 48000 || plan.channels != 2 ||
+               plan.label != "S16_LE" || layout.subformat != 0 || layout.bits != 16) {
+                fail Error { message: "invalid encoded carrier layout" }
+            }
+            if (plan.tone.is_some() || plan.channels == 6) && layout.positions.is_empty() {
+                fail Error { message: "speaker channel map unknown" }
+            }
+            maps.push(layout.positions.clone())
+            report.push("${pcm_id(review.card, ep)} ${actual_layout(plan, layout)}\n")
+            check_cancel(token.fd)?
+        }
+        report.push(guarded_transfer(review, plan, maps, mut streams, peak, source, mut meter, token.fd)?)
+        report
+    }
+    let cleanup = close_streams(move streams)
+    end_cancel(token) catch {
+        Error { message } => cleanup.push("\n$message")
+    }
+    if result is .Err(e) { fail Error { message: "${e.message}$cleanup" } }
+    if !cleanup.is_empty() { fail Error { message: cleanup } }
+    result?
+}
+
+fn stream_guards(plan: ProbePlan, controls: [Control]) -> Vec<Change> fails { Error } {
+    let steps = Vec.new<Change>()
+    for ep in plan.streams {
+        if ep.name == "CA0132 Digital" {
+            return optical_steps(controls, false)?
+        } else if ep.name == "CA0132 What U Hear" {
+            guard_once(controls, "What U Hear Capture Switch", 1, mut steps)?
+            guard_once(controls, "What U Hear Capture Volume", 2, mut steps)?
+        } else if ep.capture {
+            capture_guards(controls, mut steps)?
+            input_processing(controls, mut steps)?
+        } else {
+            let layout: Option<Output> = if plan.channels == 6 { .Some(.Surround) } else { .None }
+            guard_mirror(controls, mut steps)?
+            playback_guards(controls, layout, mut steps)?
+            guard_once(controls, "Enable OutFX Playback Switch", 1, mut steps)?
+        }
+    }
+    steps
+}
+
+fn transfer_plan(target: str, rate: str, format: str, paths: [Endpoint], sizes: Timing)
+    -> ProbePlan needs { Pcm } fails { Error } {
+    if (rate != "44100" && rate != "48000" && rate != "88200" && rate != "96000") ||
+       (format != "S16_LE" && format != "S32_LE") {
+        fail Error { message: "unsupported transfer rate or format" }
+    }
+    pcm_plan([target.clone(), rate.clone(), format.clone()], paths, sizes)?
+}
+
+pub fn audio_test(args: [str], program: bool, card: Card, readonly: u64, endpoints: [Endpoint], controls: [Control], binding: ReviewFile) -> str
+    needs { std.sys.Random, std.os.Libc, FileOwner, Alsa, Mixer, Writer, Interrupt, Pcm, Receiver, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let usage = if program {
+        "usage: ae7 pcm play FILE RATE S16_LE|S24_IN32_LE|S32_LE FRAMES [--period N --buffer N] [--apply]"
+    } else {
+        "usage: ae7 pcm test PATH [--rate RATE --format S16_LE|S32_LE] [--period N --buffer N] [--apply]"
+    }
+    let extended = !program && args.len() >= 5 && args[1] == "--rate" && args[3] == "--format"
+    let first_option: u64 = if program { 4 } else if extended { 5 } else { 1 }
+    if args.len() < first_option { fail Error { message: usage } }
+    let target = if program { "stereo" } else { args[0].clone() }
+    let optical = target == "digital"
+    let receiver = optical && args.len() >= first_option + 2 &&
+                   args[first_option] == "--receiver" && args[first_option + 1] == "pcm"
+    if receiver { first_option = first_option + 2 }
+    let sizes = timing(args[first_option..args.len()], usage)?
+    if optical && !binding.path.is_empty() {
+        fail Error { message: "optical tests require current terminal confirmation" }
+    }
+    let rate = if program { args[1].clone() } else if extended { args[2].clone() } else { "48000" }
+    let label = if program {
+        if args[2] == "S24_IN32_LE" { "S32_LE" } else { args[2].clone() }
+    } else if extended { args[4].clone() } else { "S16_LE" }
+    let plan = transfer_plan(target, rate, label, endpoints, sizes)?
+    let report = "requested $rate Hz $label period=${plan.period} buffer=${plan.buffer}\n"
+    if optical {
+        report.push("Optical stereo PCM only. Confirm receiver lock, rate, two channels and low level.\n")
+        if !receiver { report.push("Blocked: receiver confirmation required (--receiver pcm).\n") }
+    }
+    let source = Program {}
+    if program {
+        source = selected_material(args[0], args[2], args[3], plan.rate)?
+    }
+    for ep in plan.streams {
+        report.push("${pcm_id(card, ep)} ")
+        if ep.capture {
+            report.push("1 s stereo peak meter only, no recording saved\n")
+        } else {
+            if program {
+                report.push(material_text(source, plan))
+            } else {
+                report.push("tones in ALSA slots 1..${plan.channels}, 0.5 s each, peak 32/32768\n")
+                report.push("signal buffer bytes=${signal_bytes(plan)}\n")
+            }
+            report.push("Lower volume before playback. Keep headphones off your ears.\n")
+        }
+    }
+    let steps = stream_guards(plan, controls)?
+    let review = prepare_review(readonly, card, move steps, report, optical)?
+    if review.endpoints != endpoints.to_vec() { fail Error { message: "stale audio endpoints" } }
+    let blocker = if plan.channels == 6 { speaker_blocker(review.steps, true)? } else { "" }
+    if !blocker.is_empty() { review.description.push("Blocked: $blocker\n") }
+    let expected = constrain(binding, review, "")?
+    if !sizes.apply { return "Preview (no PCM open)\n${render_review(review)?}" }
+    if !blocker.is_empty() { fail Error { message: "speaker test blocked: $blocker" } }
+    if optical {
+        if !receiver { fail Error { message: "receiver confirmation required (--receiver pcm)" } }
+        confirm_receiver(readonly, review, "APPLY PCM")?
+    } else { authorize(readonly, review, false, binding, expected)? }
+    verify_program(source)?
+    let meter = prepare_meter(plan, 0, .None)
+    report.push(run_streams(readonly, review, plan, 32, source, mut meter)?)
+    if optical { report.push("Verified optical controls and restored any temporary switch change. Receiver output unverified.\n") }
+    report
+}
+
+// Reserve the PCM device before changing any route. Keep the ALSA locks
+// across playback and restoration, including the XRUN and timeout paths.
+pub fn headphone_test(args: [str], card: Card, readonly: u64, paths: [Endpoint], controls: [Control], binding: ReviewFile) -> str
+    needs { std.sys.Random, std.os.Libc, FileOwner, Alsa, Mixer, Writer, Interrupt, Pcm, Receiver, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let apply = args.len() > 0 && args[args.len() - 1] == "--apply"
+    let end = if apply { args.len() - 1 } else { args.len() }
+    if end == 0 || args[0] != "headphones" || (end != 1 && !(end == 3 && args[1] == "--peak")) {
+        fail Error { message: "usage: ae7 pcm test headphones [--peak 32|256|512] [--apply]" }
+    }
+    let peak: u64 = 32
+    if end == 3 {
+        peak = match args[2] {
+            "32" => 32,
+            "256" => 256,
+            "512" => 512,
+            _ => fail Error { message: "invalid test peak. Choose 32, 256 or 512" }
+        }
+    }
+    let report = "Headphone jack / SB1521 (connection unverified)\n"
+    let audio = pcm_plan(["stereo", "48000", "S16_LE"], paths, Timing { apply })?
+    report.push("${pcm_id(card, audio.streams[0])} 48000 Hz S16_LE period=${audio.period} buffer=${audio.buffer} 1 s peak $peak/32768\n")
+    report.push("Use the inner 3.5 mm jack. Lower the knob and keep headphones off your ears.\n")
+    let steps = resolve([Intent.Route(.Headphones)], controls)?
+    guard_mirror(controls, mut steps)?
+    eq_guards(controls, mut steps)?
+    let review = prepare_review(readonly, card, move steps, report, true)?
+    if review.endpoints != paths.to_vec() { fail Error { message: "stale headphone endpoints" } }
+    let expected = constrain(binding, review, "")?
+    if !apply { return "Preview (no PCM open)\n${render_review(review)?}" }
+    for step in review.steps {
+        if step.level is .Some(level) {
+            if !level.scale.unknown.is_empty() {
+                fail Error { message: "unknown reference scale for ${step.before.key.name}" }
+            }
+            for db in level.before {
+                if db > 0 { fail Error { message: "${step.before.key.name} above 0 dB" } }
+            }
+        }
+    }
+    authorize(readonly, review, false, binding, expected)?
+    let meter = Meter {}
+    report.push(run_streams(readonly, review, audio, peak, Program {}, mut meter)?)
+    report.push("Verified and restored the original route.\n")
+    report
+}

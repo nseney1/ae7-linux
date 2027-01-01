@@ -1,0 +1,173 @@
+namespace ae7
+
+// Pin the reviewed parent by device and inode. At publication use a
+// directory descriptor and a single basename under O_EXCL | O_NOFOLLOW.
+@derive(Eq)
+struct Destination {
+    path: str
+    directory: str
+    leaf: str
+    device: u64
+    inode: u64
+}
+
+fn destination(path: str) -> Destination needs { std.sys.Fs } fails { Error } {
+    let name = std.path.file_name(path) ?? ""
+    let parent = std.path.parent(path) ?? ""
+    if name.is_empty() || path.starts_with("--") || path.ends_with("/") {
+        fail Error { message: "invalid recording destination" }
+    }
+    if parent.is_empty() { parent = "." }
+    let st = std.sys.Fs.stat(parent) catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "recording directory: $kind" }
+    }
+    if st.kind != .Dir { fail Error { message: "expected a recording directory" } }
+    let exists = try std.sys.Fs.stat(path)
+    if exists is .Err(err) {
+        if err.kind != .NotFound { fail Error { message: "inspect recording destination: ${err.kind}" } }
+    } else { fail Error { message: "recording destination occupied" } }
+    Destination { path: path.clone(), directory: parent, leaf: name, device: st.dev, inode: st.inode }
+}
+
+fn check_destination(dest: Destination) needs { std.sys.Fs } fails { Error } {
+    if destination(dest.path)? != dest { fail Error { message: "recording directory changed" } }
+}
+
+fn save_recording(dest: Destination, bytes: [u8])
+    needs { std.os.Libc, std.sys.Fs, FileOwner } fails { Error } {
+    check_destination(dest)?
+    // Linux O_PATH | O_DIRECTORY | O_NOFOLLOW, with O_CLOEXEC from std.os.
+    let directory = std.os.open(dest.directory, 0x200000 | 0x10000 | 0x20000, 0) catch {
+        std.os.Errno { code } => fail Error { message: "open recording directory (errno $code)" }
+    }
+    defer std.sys.Fs.close(move directory) catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "close recording directory: $kind" }
+    }
+    let st = std.sys.Fs.stat_fd(directory) catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "inspect recording directory: $kind" }
+    }
+    if st.kind != .Dir || st.dev != dest.device || st.inode != dest.inode {
+        fail Error { message: "recording directory changed" }
+    }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | 0x20000
+    let file = std.os.openat(directory, dest.leaf, flags, 0o600) catch {
+        std.os.Errno { code } => {
+            if code == 17 { fail Error { message: "recording destination occupied" } }
+            fail Error { message: "cannot create recording (errno $code)" }
+        }
+    }
+    let written = write_private(move file, bytes, "recording")?
+    let published = std.sys.Fs.stat(dest.path) catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "recording destination changed: $kind" }
+    }
+    if published != written { fail Error { message: "recording destination changed after writing" } }
+}
+
+@derive(Copy, Eq)
+enum CaptureSource { CardMic, LineIn, ModuleMic, ModuleSmall, ModuleLarge, Headset, Monitor }
+
+fn input_processing(controls: [Control], mut steps: Vec<Change>) fails { Error } {
+    guard_once(controls, "Enable InFX Capture Switch", 1, mut steps)?
+    guard_once(controls, "VoiceFX Capture Switch", 3, mut steps)?
+    for name in ["Voice Focus", "Mic SVM", "Noise Reduction"] {
+        guard_once(controls, "FX: $name Capture Switch", 1, mut steps)?
+    }
+    guard_once(controls, "SVM Level Capture Volume", 2, mut steps)?
+    // The stock Wedge Angle can be invalid. Do not normalize it or rely
+    // on it when Voice Focus is active. Leave status readback intact.
+    let enabled = selected(controls, "Enable InFX Capture Switch", 1)?
+    if enabled.count != 1 { fail Error { message: "invalid measurement switch Enable InFX" } }
+    if enabled.values[0] != 0 && switch_value(controls, "FX: Voice Focus Capture Switch")? {
+        guard_wedge(controls, mut steps) catch {
+            Error { message } => fail Error { message: "active InFX with Voice Focus: $message" }
+        }
+    }
+}
+
+fn input_blocker(source: CaptureSource, steps: [Change]) -> str fails { Error } {
+    for step in steps {
+        let c = step.before
+        if c.key.name == "Input Source" {
+            let expected = if source == .LineIn { "Line In" } else { "Microphone" }
+            if label_of(c)? != expected { return "selected source requires $expected" }
+        }
+        if c.key.name == "Capture Switch" || c.key.name == "What U Hear Capture Switch" {
+            if c.count != 2 { return "expected stereo capture switch" }
+            for value in c.values {
+                if value == 0 { return "${c.key.name} muted" }
+            }
+        }
+        if step.level is .Some(level) {
+            if c.count != 2 { return "expected stereo capture volume" }
+            for db in level.before {
+                if db == -9999999 { return "${c.key.name} muted" }
+            }
+        }
+    }
+    ""
+}
+
+pub fn recording(args: [str], save: bool, card: Card, readonly: u64, paths: [Endpoint],
+                 controls: [Control], binding: ReviewFile) -> str
+    needs { std.sys.Random, std.os.Libc, FileOwner, Alsa, Mixer, Writer, Interrupt, Pcm, Receiver, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let usage = "usage: ae7 pcm record SOURCE NEW_FILE RATE FORMAT FRAMES | meter SOURCE RATE FORMAT FRAMES [--period N --buffer N] [--apply]"
+    let start: u64 = if save { 2 } else { 1 }
+    if args.len() < start + 3 { fail Error { message: usage } }
+    if save && !binding.path.is_empty() { fail Error { message: "recording is terminal only" } }
+    let sizes = timing(args[start + 3..args.len()], usage)?
+    let source: CaptureSource = match args[0] {
+        "mic" => .CardMic, "line" => .LineIn, "monitor" => .Monitor,
+        "sb1521-built-in" => .ModuleMic, "sb1521-3.5" => .ModuleSmall,
+        "sb1521-6.3" => .ModuleLarge, "headset" => .Headset,
+        _ => fail Error { message: "unknown capture source" }
+    }
+    let target = if source == .Monitor { "monitor" } else { "input" }
+    let plan = transfer_plan(target, args[start], args[start + 1], paths, sizes)?
+    let frames = std.num.parse_u64(args[start + 2]) ?? 0
+    if frames == 0 || frames > plan.rate.to_u64() * 10 || "$frames" != args[start + 2] {
+        fail Error { message: "invalid recording frame count (maximum 10 seconds)" }
+    }
+    let bytes = frames * (if plan.label == "S16_LE" { 4u64 } else { 8u64 })
+    let report = "Capture source=${args[0]} (physical source unverified), no playback or monitoring\n"
+    report.push("${pcm_id(card, plan.streams[0])} ${plan.rate} Hz ${plan.label} stereo interleaved slots 1,2\n")
+    report.push("frames=$frames duration=$frames/${plan.rate} s period=${plan.period} buffer=${plan.buffer}\n")
+    let dest: Option<Destination> = .None
+    if save {
+        dest = .Some(destination(args[1])?)
+        report.push("Create private headerless recording ${std.json.encode(args[1])} bytes=$bytes after clean transfer\n")
+    } else { report.push("Peak meter only, no recording saved\n") }
+    let steps = stream_guards(plan, controls)?
+    let review = prepare_review(readonly, card, move steps, report, false)?
+    if review.endpoints != paths.to_vec() { fail Error { message: "stale recording endpoints" } }
+    let blocker = input_blocker(source, review.steps)?
+    if !blocker.is_empty() { review.description.push("Blocked: $blocker\n") }
+    let expected = constrain(binding, review, "")?
+    if !sizes.apply { return "Preview (no PCM open)\n${render_review(review)?}" }
+    if !blocker.is_empty() { fail Error { message: "capture blocked: $blocker" } }
+    authorize(readonly, review, false, binding, expected)?
+    if dest is .Some(item) { check_destination(item)? }
+    let meter = prepare_meter(plan, frames, dest)
+    report.push(run_streams(readonly, review, plan, 0, Program {}, mut meter)?)
+    if dest is .Some(item) {
+        if meter.accepted != bytes || meter.data.len() != bytes { fail Error { message: "incomplete capture, no file created" } }
+        // After exclusive creation finish and close the finite file, even
+        // on a late interruption. No cleanup ever unlinks by pathname.
+        let token = cancellation()?
+        let saved = try {
+            check_cancel(token.fd)?
+            save_recording(item, meter.data)?
+        }
+        let pending = try check_cancel(token.fd)
+        let cleanup = try end_cancel(token)
+        let errors = ""
+        if saved is .Err(e) { errors.push(e.message) }
+        if pending is .Err(e) {
+            if errors.is_empty() { errors.push("recording already saved") }
+            errors.push("\n${e.message}")
+        }
+        if cleanup is .Err(e) { errors.push("\n${e.message}") }
+        if !errors.is_empty() { fail Error { message: errors } }
+        report.push("Saved private recording, $bytes bytes. Verify the physical source independently.\n")
+    }
+    report
+}

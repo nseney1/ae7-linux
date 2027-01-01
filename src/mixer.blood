@@ -1,0 +1,308 @@
+namespace ae7
+
+pub extern service Mixer {
+    fn new_list(mut p: u64) -> i32 = "snd_ctl_elem_list_malloc"
+    fn free_list(p: u64) = "snd_ctl_elem_list_free"
+    fn new_id(mut p: u64) -> i32 = "snd_ctl_elem_id_malloc"
+    fn free_id(p: u64) = "snd_ctl_elem_id_free"
+    fn new_info(mut p: u64) -> i32 = "snd_ctl_elem_info_malloc"
+    fn free_info(p: u64) = "snd_ctl_elem_info_free"
+    fn new_value(mut p: u64) -> i32 = "snd_ctl_elem_value_malloc"
+    fn free_value(p: u64) = "snd_ctl_elem_value_free"
+    fn list(ctl: u64, list: u64) -> i32 = "snd_ctl_elem_list"
+    fn size(list: u64) -> u32 = "snd_ctl_elem_list_get_count"
+    fn used(list: u64) -> u32 = "snd_ctl_elem_list_get_used"
+    fn allocate(list: u64, count: u32) -> i32 = "snd_ctl_elem_list_alloc_space"
+    fn release(list: u64) = "snd_ctl_elem_list_free_space"
+    fn at(list: u64, i: u32, id: u64) = "snd_ctl_elem_list_get_id"
+    fn clear_numid(id: u64, n: u32) = "snd_ctl_elem_id_set_numid"
+    fn set_iface(id: u64, iface: i32) = "snd_ctl_elem_id_set_interface"
+    fn set_name(id: u64, @ptr name: [u8]) = "snd_ctl_elem_id_set_name"
+    fn set_index(id: u64, index: u32) = "snd_ctl_elem_id_set_index"
+    fn set_device(id: u64, device: u32) = "snd_ctl_elem_id_set_device"
+    fn set_subdevice(id: u64, subdevice: u32) = "snd_ctl_elem_id_set_subdevice"
+    fn id_name(id: u64) -> std.ffi.CStr = "snd_ctl_elem_id_get_name"
+    fn id_interface(id: u64) -> i32 = "snd_ctl_elem_id_get_interface"
+    fn id_index(id: u64) -> u32 = "snd_ctl_elem_id_get_index"
+    fn id_device(id: u64) -> u32 = "snd_ctl_elem_id_get_device"
+    fn id_subdevice(id: u64) -> u32 = "snd_ctl_elem_id_get_subdevice"
+    fn info_id(info: u64, id: u64) = "snd_ctl_elem_info_set_id"
+    fn info(ctl: u64, info: u64) -> i32 = "snd_ctl_elem_info"
+    fn is_readable(info: u64) -> i32 = "snd_ctl_elem_info_is_readable"
+    fn tlv_readable(info: u64) -> i32 = "snd_ctl_elem_info_is_tlv_readable"
+    fn db_range(ctl: u64, id: u64, mut low: i64, mut high: i64) -> i32 = "snd_ctl_get_dB_range"
+    fn to_db(ctl: u64, id: u64, raw: i64, mut db: i64) -> i32 = "snd_ctl_convert_to_dB"
+    fn is_writable(info: u64) -> i32 = "snd_ctl_elem_info_is_writable"
+    fn is_inactive(info: u64) -> i32 = "snd_ctl_elem_info_is_inactive"
+    fn is_volatile(info: u64) -> i32 = "snd_ctl_elem_info_is_volatile"
+    fn is_locked(info: u64) -> i32 = "snd_ctl_elem_info_is_locked"
+    fn is_owner(info: u64) -> i32 = "snd_ctl_elem_info_is_owner"
+    fn is_user(info: u64) -> i32 = "snd_ctl_elem_info_is_user"
+    fn get_min(info: u64) -> i64 = "snd_ctl_elem_info_get_min"
+    fn get_max(info: u64) -> i64 = "snd_ctl_elem_info_get_max"
+    fn get_step(info: u64) -> i64 = "snd_ctl_elem_info_get_step"
+    fn get_min64(info: u64) -> i64 = "snd_ctl_elem_info_get_min64"
+    fn get_max64(info: u64) -> i64 = "snd_ctl_elem_info_get_max64"
+    fn get_step64(info: u64) -> i64 = "snd_ctl_elem_info_get_step64"
+    fn get_items(info: u64) -> u32 = "snd_ctl_elem_info_get_items"
+    fn get_count(info: u64) -> u32 = "snd_ctl_elem_info_get_count"
+    fn get_type(info: u64) -> i32 = "snd_ctl_elem_info_get_type"
+    fn set_item(info: u64, item: u32) = "snd_ctl_elem_info_set_item"
+    fn item(info: u64) -> std.ffi.CStr = "snd_ctl_elem_info_get_item_name"
+    fn type_name(kind: i32) -> std.ffi.CStr = "snd_ctl_elem_type_name"
+    fn iface_name(iface: i32) -> std.ffi.CStr = "snd_ctl_elem_iface_name"
+    fn value_id(value: u64, id: u64) = "snd_ctl_elem_value_set_id"
+    fn read(ctl: u64, value: u64) -> i32 = "snd_ctl_elem_read"
+    fn boolean(value: u64, i: u32) -> i32 = "snd_ctl_elem_value_get_boolean"
+    fn integer(value: u64, i: u32) -> i64 = "snd_ctl_elem_value_get_integer"
+    fn integer64(value: u64, i: u32) -> i64 = "snd_ctl_elem_value_get_integer64"
+    fn iec958(value: u64, @ptr mut data: [u8]) = "snd_ctl_elem_value_get_iec958"
+    fn enumerated(value: u64, i: u32) -> u32 = "snd_ctl_elem_value_get_enumerated"
+}
+
+@derive(Eq, std.Json)
+pub struct Key {
+    name: str
+    iface: i32
+    index: u32
+    device: u32
+    subdevice: u32
+}
+
+@derive(Eq, std.Json)
+pub struct Control {
+    key: Key
+    kind: i32
+    count: u32
+    readable: bool
+    tlv: bool
+    writable: bool
+    inactive: bool
+    volatile_value: bool
+    locked: bool
+    user: bool
+    low: i64 = 0
+    high: i64 = 0
+    step: i64 = 0
+    labels: Vec<str> = []
+    values: Vec<i64> = []
+    channel_status: str = ""
+}
+
+fn key_of(id: u64) -> Key needs { Mixer } fails { Error } {
+    Key {
+        name: decode(Mixer.id_name(id))?, iface: Mixer.id_interface(id),
+        index: Mixer.id_index(id), device: Mixer.id_device(id),
+        subdevice: Mixer.id_subdevice(id)
+    }
+}
+
+fn target_id(key: Key) -> u64 needs { Alsa, Mixer } fails { Error } {
+    let id: u64 = 0
+    check(Mixer.new_id(mut id), "allocate target ID")?
+    errdefer Mixer.free_id(id)
+    let bytes = std.bytes.of_str(key.name)
+    bytes.push(0)
+    Mixer.set_name(id, bytes)
+    Mixer.set_iface(id, key.iface)
+    Mixer.set_index(id, key.index)
+    Mixer.set_device(id, key.device)
+    Mixer.set_subdevice(id, key.subdevice)
+    Mixer.clear_numid(id, 0)
+    if key_of(id)? != key { fail Error { message: "control identity changed" } }
+    id
+}
+
+@derive(Copy, Eq)
+enum ReadPolicy { Observe, Owned }
+
+// Unlocked and locked-by-us controls both appear available in an
+// inventory. A transaction must distinguish them on every info reply.
+priv fn verify_owner(info: u64, name: str, policy: ReadPolicy) needs { Mixer } fails { Error } {
+    if policy == .Owned && (Mixer.is_locked(info) == 0 || Mixer.is_owner(info) == 0) {
+        fail Error { message: "lost lock ownership for $name" }
+    }
+}
+
+fn read_control(ctl: u64, id: u64, policy: ReadPolicy) -> Control needs { Alsa, Mixer } fails { Error } {
+    let key = key_of(id)?
+    let name = key.name.clone()
+    let info: u64 = 0
+    check(Mixer.new_info(mut info), "allocate control metadata")?
+    defer Mixer.free_info(info)
+    Mixer.info_id(info, id)
+    check(Mixer.info(ctl, info), "describe $name")?
+    verify_owner(info, name, policy)?
+    let kind = Mixer.get_type(info)
+    let count = Mixer.get_count(info)
+    let c = Control {
+        key, kind, count, tlv: Mixer.tlv_readable(info) != 0,
+        readable: Mixer.is_readable(info) != 0, writable: Mixer.is_writable(info) != 0,
+        inactive: Mixer.is_inactive(info) != 0, volatile_value: Mixer.is_volatile(info) != 0,
+        locked: Mixer.is_locked(info) != 0 && Mixer.is_owner(info) == 0,
+        user: Mixer.is_user(info) != 0
+    }
+    // ALSA types BOOLEAN, INTEGER, ENUMERATED and INTEGER64.
+    match kind {
+        1 => c.high = 1,
+        2 => {
+            c.low = Mixer.get_min(info)
+            c.high = Mixer.get_max(info)
+            c.step = Mixer.get_step(info)
+        },
+        3 => {
+            let n = Mixer.get_items(info)
+            if n == 0 || n > 1024 { fail Error { message: "invalid enum count for $name" } }
+            for i in 0..n.to_u64() {
+                // INFO fills in a transient numid. The kernel gives that
+                // number precedence over the tuple if we reuse it.
+                Mixer.info_id(info, id)
+                Mixer.set_item(info, i.to_u32())
+                check(Mixer.info(ctl, info), "describe $name choice $i")?
+                verify_owner(info, name, policy)?
+                // The enum-specific getters require an enumerated type.
+                if Mixer.get_type(info) != kind || Mixer.get_count(info) != count ||
+                   Mixer.get_items(info) != n || (Mixer.is_readable(info) != 0) != c.readable ||
+                   (Mixer.is_writable(info) != 0) != c.writable || (Mixer.is_inactive(info) != 0) != c.inactive ||
+                   (Mixer.is_volatile(info) != 0) != c.volatile_value || (Mixer.is_user(info) != 0) != c.user ||
+                   (Mixer.tlv_readable(info) != 0) != c.tlv ||
+                   (Mixer.is_locked(info) != 0 && Mixer.is_owner(info) == 0) != c.locked {
+                    fail Error { message: "enum metadata changed for $name" }
+                }
+                c.labels.push(decode(Mixer.item(info))?)
+            }
+        },
+        5 => {},
+        6 => {
+            c.low = Mixer.get_min64(info)
+            c.high = Mixer.get_max64(info)
+            c.step = Mixer.get_step64(info)
+        },
+        _ => return c,
+    }
+    if !c.readable || c.inactive { return c }
+    if count == 0 || count > 128 || (kind == 6 && count > 64) {
+        fail Error { message: "invalid value count for $name" }
+    }
+    let value: u64 = 0
+    check(Mixer.new_value(mut value), "allocate control value")?
+    defer Mixer.free_value(value)
+    Mixer.value_id(value, id)
+    check(Mixer.read(ctl, value), "read $name")?
+    if kind == 5 {
+        // snd_aes_iec958_t in alsa/control.h, all fields are byte aligned.
+        let data = Vec.filled<u8>(24 + 147 + 1 + 4, 0)
+        Mixer.iec958(value, mut data)
+        // Bind the entire value, including subcode and digital subframe.
+        // Only the first 24 bytes are channel status.
+        for value in data { c.values.push(value.to_i64()) }
+        c.channel_status = iec_status(data)
+        return c
+    }
+    for i in 0..count.to_u64() {
+        let j = i.to_u32()
+        let raw = match kind {
+            1 => Mixer.boolean(value, j).to_i64(),
+            2 => Mixer.integer(value, j),
+            3 => Mixer.enumerated(value, j).to_i64(),
+            _ => Mixer.integer64(value, j)
+        }
+        if kind == 3 && raw.to_u64() >= c.labels.len() {
+            fail Error { message: "invalid enum index $raw for $name" }
+        }
+        c.values.push(raw)
+    }
+    c
+}
+
+fn inventory(ctl: u64) -> Vec<Control> needs { Alsa, Mixer } fails { Error } {
+    let list: u64 = 0
+    check(Mixer.new_list(mut list), "allocate control list")?
+    defer Mixer.free_list(list)
+    check(Mixer.list(ctl, list), "count controls")?
+    let size = Mixer.size(list)
+    if size == 0 || size > 4096 { fail Error { message: "unexpected control count $size" } }
+    check(Mixer.allocate(list, size), "allocate control IDs")?
+    defer Mixer.release(list)
+    check(Mixer.list(ctl, list), "list controls")?
+    if Mixer.used(list) != size || Mixer.size(list) != size {
+        fail Error { message: "control list changed" }
+    }
+    let id: u64 = 0
+    check(Mixer.new_id(mut id), "allocate control ID")?
+    defer Mixer.free_id(id)
+    let controls = Vec.new<Control>()
+    for i in 0..size.to_u64() {
+        Mixer.at(list, i.to_u32(), id)
+        // Always resolve by the complete tuple. Numeric IDs can be reused.
+        Mixer.clear_numid(id, 0)
+        controls.push(read_control(ctl, id, .Observe)?)
+    }
+    controls
+}
+
+fn iec_status(data: [u8]) -> str {
+    let bytes = Vec.new<str>()
+    for i in 0..24 { bytes.push(std.enc.hex_str(data[i..i + 1])) }
+    std.text.join(bytes, ":")
+}
+
+fn iec_bytes(c: Control) -> Vec<u8> fails { Error } {
+    if c.kind != 5 || c.count != 1 || c.values.len() != 176 {
+        fail Error { message: "invalid IEC958 control layout" }
+    }
+    let data = Vec.with_capacity<u8>(176)
+    for n in c.values {
+        if n < 0 || n > 255 { fail Error { message: "invalid IEC958 byte" } }
+        data.push(n.to_u8())
+    }
+    data
+}
+
+fn display(c: Control) -> str {
+    if !c.channel_status.is_empty() { return c.channel_status.clone() }
+    if c.values.is_empty() { return "unknown" }
+    let parts = Vec.new<str>()
+    for v in c.values {
+        parts.push(match c.kind {
+            1 => match v { 0 => "off", 1 => "on", _ => "$v" },
+            3 => c.labels[v.to_u64()].clone(),
+            _ => "$v"
+        })
+    }
+    std.text.join(parts, ",")
+}
+
+fn outside_range(c: Control) -> bool {
+    if c.kind == 1 || c.kind == 2 || c.kind == 6 {
+        for v in c.values {
+            if v < c.low || v > c.high { return true }
+        }
+    }
+    false
+}
+
+fn key_text(k: Key) -> str needs { Mixer } fails { Error } {
+    "${decode(Mixer.iface_name(k.iface))?}[${k.index},${k.device},${k.subdevice}] ${k.name}"
+}
+
+fn describe(c: Control) -> str needs { Mixer } fails { Error } {
+    let line = "${key_text(c.key)?} = ${display(c)}"
+    line.push("  ${decode(Mixer.type_name(c.kind))?} count=${c.count} ")
+    if c.readable { line.push("r") }
+    if c.writable { line.push("w") }
+    if c.inactive { line.push(" inactive") }
+    if c.volatile_value { line.push(" volatile") }
+    if c.locked { line.push(" locked") }
+    if c.user { line.push(" user") }
+    if c.kind == 2 || c.kind == 6 {
+        line.push(" range=${c.low}..${c.high} step=${c.step}")
+    }
+    if outside_range(c) { line.push(" outside advertised range") }
+    if c.kind == 3 {
+        let labels = std.text.join(c.labels, " | ")
+        line.push(" [$labels]")
+    }
+    line.push("\n")
+    line
+}

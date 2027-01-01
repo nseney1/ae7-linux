@@ -1,0 +1,223 @@
+namespace ae7
+
+// The descriptor and the contents are checked again after confirmation.
+// One typed stereo snapshot is at most 10 * 96000 * 2 * 4 bytes.
+struct Program {
+    frames: u64 = 0
+    peak: u64 = 0
+    path: str = ""
+    source_format: str = ""
+    stamp: Option<std.sys.Stat> = .None
+    carrier: Option<Carrier> = .None
+    narrow: Vec<i16> = []
+    wide: Vec<i32> = []
+}
+
+fn magnitude(value: i64) -> u64 {
+    // All callers widen a signed 16 or 32 bit sample first.
+    if value < 0 { (-value).to_u64() } else { value.to_u64() }
+}
+
+// A nonempty prior snapshot selects verification. Read every byte again
+// and compare one chunk at a time, keeping the reviewed samples immutable.
+// Only the initial scan populates a new Program.
+priv fn program_file(path: str, format: str, frames: u64, prior: Program)
+    -> Program needs { std.sys.Fs } fails { Error } {
+    let checking = prior.frames != 0
+    let align24 = format == "S24_IN32_LE"
+    let narrow = format == "S16_LE"
+    let stride: u64 = if narrow { 4 } else { 8 }
+    if frames == 0 || frames > 960000 { fail Error { message: "invalid PCM frame count" } }
+    try {
+        let st = std.sys.Fs.stat(path)?
+        if st.kind != .File { fail Error { message: "expected regular PCM source" } }
+        if st.len != frames * stride { fail Error { message: "PCM source size must be ${frames * stride} bytes" } }
+        if checking && prior.stamp != .Some(st) { fail Error { message: "file changed" } }
+        let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move file)?
+        if std.sys.Fs.stat_fd(file)? != st { fail Error { message: "PCM source changed while opening" } }
+        let program = Program {}
+        if !checking {
+            program = Program { frames, path: path.clone(), source_format: format.clone(), stamp: .Some(st) }
+            if narrow { program.narrow = Vec.with_capacity<i16>(frames * 2) }
+            else { program.wide = Vec.with_capacity<i32>(frames * 2) }
+        }
+        let offset: u64 = 0
+        while offset < frames {
+            let count = std.num.min(4096, frames - offset)
+            let bytes = std.sys.Fs.read_exact_at(file, offset * stride, count * stride)?
+            // Reject an IEC preamble at any aligned stereo carrier frame,
+            // including after silence and at block boundaries.
+            // On recheck the exact match below implies the same preamble
+            // decision. Test the source itself on the initial scan.
+            if !checking {
+                for n in 0..(bytes.len() / 4) {
+                    let i = n * 4
+                    if burst_preamble(bytes[i..i + 4]) ||
+                       (bytes[i] == 0xf8 && bytes[i + 1] == 0x72 && bytes[i + 2] == 0x4e && bytes[i + 3] == 0x1f) {
+                        fail Error { message: "IEC 61937 data is not PCM material" }
+                    }
+                }
+            }
+            // read_exact_at above returns a whole number of stereo frames.
+            // The conversion is one-to-one, including both signed extrema.
+            if narrow {
+                for i in 0..(count * 2) {
+                    let value = std.bytes.load_i16_le(bytes, i * 2)
+                    if checking {
+                        if value != prior.narrow[offset * 2 + i] { fail Error { message: "file changed" } }
+                    } else {
+                        program.narrow.push(value)
+                        program.peak = std.num.max(program.peak, magnitude(value.to_i64()))
+                    }
+                }
+            } else {
+                for i in 0..(count * 2) {
+                    let value = std.bytes.load_i32_le(bytes, i * 4).to_i64()
+                    if align24 {
+                        if value < -8388608 || value > 8388607 {
+                            fail Error { message: "invalid signed 24-bit source sample" }
+                        }
+                        value = value * 256
+                    }
+                    if checking {
+                        if value != prior.wide[offset * 2 + i].to_i64() { fail Error { message: "file changed" } }
+                    } else {
+                        program.wide.push(value.to_i32())
+                        program.peak = std.num.max(program.peak, magnitude(value))
+                    }
+                }
+            }
+            offset = offset + count
+        }
+        if std.sys.Fs.stat_fd(file)? != st || std.sys.Fs.stat(path)? != st {
+            fail Error { message: "PCM source changed while reading" }
+        }
+        program
+    } catch {
+        std.sys.IoError { kind, .. } => fail Error { message: "cannot read PCM source: $kind" },
+        _ => ?
+    }
+}
+
+fn selected_material(path: str, format: str, count: str, rate: u32) -> Program needs { std.sys.Fs } fails { Error } {
+    let frames = std.num.parse_u64(count) ?? 0
+    if frames == 0 || frames > rate.to_u64() * 10 || "$frames" != count {
+        fail Error { message: "invalid PCM frame count (maximum 10 seconds)" }
+    }
+    program_file(path, format, frames, Program {})?
+}
+
+fn material_text(source: Program, plan: ProbePlan) -> str {
+    let full = if plan.label == "S16_LE" { "32768" } else { "2147483648" }
+    let text = "stereo ${source.source_format} frames=${source.frames} peak=${source.peak}/$full\n"
+    text.push("Play ${std.json.encode(source.path)} without normalization. Material can reach full scale.\n")
+    text
+}
+
+fn verify_program(source: Program) needs { std.sys.Fs } fails { Error } {
+    if source.frames == 0 { return }
+    let _ = program_file(source.path, source.source_format, source.frames, source) catch {
+        Error { message } => fail Error { message: "stale PCM source: $message" }
+    }
+}
+
+struct Meter {
+    data: Vec<u8> = []
+    stride: u64 = 0
+    accepted: u64 = 0
+    peaks: [u64; 2] = [0, 0]
+    rails: [u64; 2] = [0, 0]
+    zeros: [u64; 2] = [0, 0]
+    limit: u64 = 0
+    destination: Option<Destination> = .None
+    marker_channel: Option<u64> = .None
+    observed: Vec<i16> = []
+    start: u64 = 0
+    end: u64 = 0
+}
+
+// Meter-only requests reuse one interleaved period. Recording reserves
+// its entire finite destination once, before opening the capture stream.
+fn prepare_meter(plan: ProbePlan, limit: u64, dest: Option<Destination>) -> Meter {
+    let meter = Meter { limit, destination: dest.clone() }
+    for stream in plan.streams {
+        if stream.capture {
+            meter.stride = if plan.label == "S16_LE" { 4 } else { 8 }
+            let frames = if dest.is_some() { limit } else { plan.period }
+            meter.data = Vec.filled<u8>(frames * meter.stride, 0)
+        }
+    }
+    meter
+}
+
+// Accumulate four stereo frames at a time. Finish once at the end of
+// capture, combining these counts with the tails of individual reads.
+struct MeterLanes {
+    low: simd<i32, 8> = std.simd.i32x8.splat(0)
+    high: simd<i32, 8> = std.simd.i32x8.splat(0)
+    quiet: simd<i32, 8> = std.simd.i32x8.splat(0)
+    clipped: simd<i32, 8> = std.simd.i32x8.splat(0)
+}
+
+fn finish_meter(move lanes: MeterLanes, mut meter: Meter) {
+    let minima = std.simd.i32x8.to_array(lanes.low)
+    let maxima = std.simd.i32x8.to_array(lanes.high)
+    let zeros = std.simd.i32x8.to_array(lanes.quiet)
+    let rails = std.simd.i32x8.to_array(lanes.clipped)
+    for i in 0..8 {
+        let peak = std.num.max(magnitude(minima[i].to_i64()), maxima[i].to_u64())
+        meter.peaks[i % 2] = std.num.max(meter.peaks[i % 2], peak)
+        meter.zeros[i % 2] = meter.zeros[i % 2] + zeros[i].to_u64()
+        meter.rails[i % 2] = meter.rails[i % 2] + rails[i].to_u64()
+    }
+}
+
+fn read_block(handle: u64, mut meter: Meter, mut lanes: MeterLanes, request: u64) -> u64 needs { Pcm, Alsa } fails { Error } {
+    let offset = meter.accepted
+    let end = offset + request * meter.stride
+    if meter.stride == 0 || end > meter.data.len() { fail Error { message: "invalid capture buffer" } }
+    let chunk = meter.data.slice_mut(offset, end)
+    let n = transferred(Pcm.read(handle, mut chunk, request), request, "capture")?
+    if n == 0 { return 0 }
+    // Do not count or publish a short read's unaccepted tail. Its next
+    // write begins at the first unaccepted frame, even after EAGAIN.
+    if meter.destination.is_some() { meter.accepted = offset + n * meter.stride }
+    let wide = meter.stride == 8
+    let full: i64 = if wide { 2147483648 } else { 32768 }
+    if meter.marker_channel is .Some(channel) {
+        for frame in 0..n { meter.observed.push(std.bytes.load_i16_le(chunk, frame * 4 + channel * 2)) }
+    }
+    // Vector byte loads use the little-endian ABI of our ALSA bindings.
+    // Widen before abs(INT32_MIN). The longest request has 960000
+    // frames, so at most 240000 additions of one per lane cannot wrap.
+    let zero = std.simd.i32x8.splat(0)
+    let one = std.simd.i32x8.splat(1)
+    let lower = std.simd.i32x8.splat((-full).to_i32())
+    let upper = std.simd.i32x8.splat((full - 1).to_i32())
+    let low = lanes.low
+    let high = lanes.high
+    let quiet = lanes.quiet
+    let clipped = lanes.clipped
+    for block in 0..(n / 4) {
+        let samples = if wide { std.simd.i32x8.load(chunk, block * 32) }
+                      else { std.simd.i32x8.widen_i16(std.simd.i16x8.load(chunk, block * 16)) }
+        low = std.simd.i32x8.min(low, samples)
+        high = std.simd.i32x8.max(high, samples)
+        quiet = std.simd.i32x8.wrapping_add(quiet, std.simd.i32x8.select(samples == zero, one, zero))
+        let positive = std.simd.i32x8.select(samples == upper, one, zero)
+        clipped = std.simd.i32x8.wrapping_add(clipped, std.simd.i32x8.select(samples == lower, one, positive))
+    }
+    lanes.low = low
+    lanes.high = high
+    lanes.quiet = quiet
+    lanes.clipped = clipped
+    for i in ((n / 4) * 8)..(n * 2) {
+        let value = if wide { std.bytes.load_i32_le(chunk, i * 4).to_i64() }
+                    else { std.bytes.load_i16_le(chunk, i * 2).to_i64() }
+        if value == 0 { meter.zeros[i % 2] = meter.zeros[i % 2] + 1 }
+        if value == -full || value == full - 1 { meter.rails[i % 2] = meter.rails[i % 2] + 1 }
+        meter.peaks[i % 2] = std.num.max(meter.peaks[i % 2], magnitude(value))
+    }
+    n
+}

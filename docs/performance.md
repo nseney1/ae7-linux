@@ -111,7 +111,13 @@ The i9-9900K host exposed 16 logical CPUs, kernel 7.0.0-56-generic and a powersa
 | 96000 S32 silence ten seconds | 11.0815 / 20.7565 | +9.2135 | 11.4098 / 21.2051 | 18.2041 / 34.2577 | 20.3943 / 39.2983 | 10056 / 10492 |
 | 96000 S32 both rails ten seconds | 10.93 / 27.4615 | +15.1895 | 11.1999 / 27.7502 | 20.4082 / 52.0748 | 22.4257 / 71.1272 | 10072 / 10492 |
 
-One snapshot uses at most 7,680,000 sample bytes with a 32,768-byte reader chunk. The analyzer adds two fixed accumulators and a bounded report. Peak RSS includes the loader, runtime, allocator and profiling fixture. Exact heap allocations and independent-host variation remain unmeasured. Thirty launches cannot characterize p99 or device deadlines. No worker, SIMD change or timing threshold follows.
+One snapshot uses at most 7,680,000 sample bytes with a 32,768-byte reader chunk. The analyzer adds two fixed accumulators and a bounded report. Peak RSS includes the loader, runtime, allocator and profiling fixture. Independent-host variation remains unmeasured. Thirty launches cannot characterize p99 or device deadlines. No worker, SIMD change or timing threshold follows.
+
+### Heap accounting
+
+On 2027-01-01 UTC a separate `BLOOD_JOBS=2 python3 -B tests/analysis_memory.py --runs 30` comparison based on `74b4f8b` profiled the 26 generated files on this host. Full-length 96 kHz S32 analysis used 245 tracked allocations, up to 15,364,120 cumulative bytes and 7,713,120 peak live bytes. One snapshot and 235 temporary byte buffers accounted for most of the total. The Blood profiler attributed no allocation to the energy loops and counted no buffer copies. This excludes untracked operations and still involves reading and storing every sample.
+
+See `docs/specs/audio-quality/allocations.md` for the per-site reconciliation and both 780-pair timing comparisons. The 960000-frame S24 case added 24.7215 ms median paired CPU over validation with identical process observation. Adding the resident-memory observer to the same analyzer changed CPU or elapsed p95 beyond the comparison limits in 21 of 26 cases. Host load varied as well. Keep the observer matched in each pair and the repeated profiler launches outside timings.
 
 In a separate comparison against `b43fba2a` all 30 pairs per simulated case matched. Median paired CPU changes were +0.024 ms for status, +0.0165 ms with levels and +1.0275 ms for the 24-bit preview. Preview CPU was lower in only one pair. Elapsed p95 changed from 2.7439 to 2.6088 ms, 2.2747 to 2.4477 ms and 11.6089 to 14.9056 ms respectively. An earlier analyzer build `2a64f894` also had a preview regression (+0.4385 ms paired CPU and a p95 change from 10.057 to 12.0877 ms). Shared load and executable differences limit attribution. No hardware access, calibration or end-to-end latency measurement occurred.
 

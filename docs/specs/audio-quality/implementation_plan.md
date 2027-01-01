@@ -62,7 +62,8 @@ A passing fixture changes only its own evidence class. Opening a stream, a liste
 4. **Q08.** Measure scalar full convolution first. Only investigate transformed convolution with a plausible work crossover. Check the entire returned sequence, both overlapping ends, non-integral block counts, state reset, delay and memory. Use original generated taps, with no room or headphone correction claim.
 5. **Q14.** In a test separate from the [known-clock comparison](echo.md), withhold overlap labels from the candidate. Use held-out generated far and near sequences. Count mistaken updates, rejected training opportunities, residual energy and distortion separately. A heuristic cannot confer permission, replace the dry reference, repair a missing clock or qualify speech.
 6. **Q16, linked only.** Measure [early expiry during source recheck](dry-review.md#expiry-while-rechecking-files). Preserve every file and stream guard. Count work after an injected expiry and measure the cost of any added checks. The duration of a blocked filesystem call remains unknown.
-7. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
+7. **Q15.** Separately [account for tracked heap activity](allocations.md). Reconcile sites, reject a substituted profiler target and measure both the analyzer and the observer against matched controls before considering reuse.
+8. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
 
 ## Decisions still open
 

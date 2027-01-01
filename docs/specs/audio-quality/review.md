@@ -32,6 +32,8 @@ The [blind overlap trial](overlap.md) hides reference labels until after adaptat
 
 The [bounded worker trial](batches.md) checks guard positions and owner and process clocks together. Every pooled comparison spent additional CPU and reached a higher maximum peak RSS. Even a lower group median can hide a higher p99. A threshold on concurrent jobs does not establish a limit on total runtime threads.
 
+The first [heap report](allocations.md) accepted a different target with matching counters. Require the executable path, build mode and size as well as a known-output replay, consistent site totals and direct subprocess checks. One automatic profiler invocation launched the target five times. Its elapsed time cannot stand in for a single analysis. Resident-memory observation also had a measurable cost.
+
 The [snapshot trial](snapshot.md) compared the same consumer on success and failure. Lower median CPU for a valid preview was consistent with a higher maximum peak RSS on the first invalid word. Keep both negative controls and the failed duplex tail check.
 
 Copying whole validated blocks delayed work on untouched pages but increased the cost of successful reads. The [follow-up](snapshot.md#copying-validated-blocks) included one frame either side of each boundary, an invalid final word and interruptions. Preserve the failed p95 check on the first invalid word even though memory stayed within the limit.

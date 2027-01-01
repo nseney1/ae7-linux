@@ -69,7 +69,7 @@ T01 and T02 protected both kernel checkers against ordinary and extended fixture
 
 The primary headphones were identified by the owner as the original DT 1990 PRO 250 Ω with Dekoni Audio Elite Velour pads. The inner SB1521 3.5 mm outlet has one historical left/right listening observation. Reconfirm the actual connection, pads and level before any future comparison. Unknown wear, seal, gain and acoustic response prevent an equipment-specific recommendation.
 
-Read [the contribution guide](../../CONTRIBUTING.md) and [Aegis audit](aegis-audit.md) before editing. Check the proposed audio quality work in `docs/specs/audio-quality/` independently of the current hardware gates. The command reference and audio guide ship with the CLI. The [indexed research](../corpus/README.md), specifications, qualification inputs and test tools stay in the repository.
+Read [the contribution guide](../../CONTRIBUTING.md) and [Aegis audit](aegis-audit.md) before editing. Check the [proposed audio quality work](audio-quality/implementation_plan.md) and [copyable prompt](audio-quality/prompt.md) independently of the current hardware gates. The command reference and audio guide ship with the CLI. The [indexed research](../corpus/README.md), specifications, qualification inputs and test tools stay in the repository.
 
 ## Paste-ready prompt
 

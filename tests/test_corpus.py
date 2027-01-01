@@ -103,34 +103,123 @@ class Corpus(unittest.TestCase):
         self.invoke("check", error="missing sources.jsonl")
         self.invoke("--help")
 
-    def test_topic_and_review_coverage(self):
-        self.invoke("check", "--complete", error="missing topic files")
-        for name in ("codecs", "dynamics", "listening", "restoration", "engineering", "reviews"):
+    def test_development_evidence_keeps_its_own_guide(self):
+        plan = self.root / "docs/specs/audio-quality/research.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("# Quality\n\n## Metering\n")
+        link = "docs/specs/audio-quality/research.md#metering"
+        self.save("quality", dict(self.record, id="quality-meter", guide=link))
+        self.assertEqual(self.invoke("check"), "topics=2 sources=1\n")
+        self.save("signal", dict(self.record, guide=link))
+        self.invoke("check", error="signal.jsonl:1: invalid guide link")
+        self.save("signal", self.record)
+        self.save("quality", dict(self.record, id="quality-meter"))
+        self.invoke("check", error="quality.jsonl:1: invalid guide link")
+
+    def complete_index(self):
+        for name in ("codecs", "dynamics", "listening", "restoration", "engineering"):
             self.save(name, dict(self.record, id=name + "-overview"))
-        self.invoke("check", "--complete", error="missing review tags")
         tags = ["aegis", "algorithms", "threading", "safety-runtime", "safety-release"]
         findings = [prefix + str(n + 1) for prefix, count in (("M", 6), ("C", 7), ("S", 6), ("F", 6))
                     for n in range(count)]
-        reviews = [dict(self.record, id="reviews-" + label.lower(), tags=[label, "T01"])
-                   for label in findings]
-        reviews.append(dict(self.record, id="reviews-design", tags=tags))
-        self.save("reviews", *reviews)
-        self.invoke("check", "--complete", error="source absent from audio guides: src-test")
-        (self.guide.parent / "README.md").write_text("[Read the report](https://example.org/test)\n")
+        self.reviews = [dict(self.record, id="reviews-" + label.lower(), tags=[label, "T01"])
+                        for label in findings]
+        self.reviews.append(dict(self.record, id="reviews-design", tags=tags))
+        self.save("reviews", *self.reviews)
+        self.citation = "[Read the report](https://example.org/test)\n"
+        self.overview = self.guide.parent / "README.md"
+        self.overview.write_text(self.citation)
+        self.register = self.root / "docs/specs/tasks.md"
+        self.register.parent.mkdir()
+        self.row = "| T01 | R01 | D01 | Start | " + " ".join(findings) + " | Fixture |\n"
+        self.register.write_text(self.row)
+        self.plan = self.root / "docs/specs/audio-quality"
+        self.plan.mkdir()
+        (self.plan / "research.md").write_text("# Research\n" + self.citation)
+        self.requirements = self.plan / "requirements.md"
+        self.requirements.write_text("| QR01 | Read | One file |\n| QR02 | Analyze | Exact |\n")
+        self.tasks = self.plan / "tasks.md"
+        self.rows = "| Q01 | QR01 | Start | Reader | Cases |\n| Q02 | QR02 | Q01 | Meter | Count |\n"
+        self.tasks.write_text(self.rows)
+        self.quality = dict(self.record, id="quality-source", tags=["Q01", "Q02", "signal"],
+                            guide="docs/specs/audio-quality/research.md#research")
+        self.save("quality", self.quality)
+
+    def test_topic_and_review_coverage(self):
+        self.invoke("check", "--complete", error="missing topic files")
+        self.complete_index()
+        self.assertEqual(self.invoke("check", "--complete"), f"topics={7 + len(self.reviews)} sources=1\n")
+        self.save("reviews", dict(self.record, id="reviews-overview"))
+        self.invoke("check", "--complete", error="missing review tags")
+        self.save("reviews", *self.reviews)
+        self.register.unlink()
         self.invoke("check", "--complete", error="missing task register")
-        register = self.root / "docs/specs/tasks.md"
-        register.parent.mkdir()
-        row = "| T01 | R01 | D01 | Start | " + " ".join(findings) + " | Fixture |\n"
-        register.write_text(row)
-        self.assertEqual(self.invoke("check", "--complete"), f"topics={6 + len(reviews)} sources=1\n")
-        register.write_text(row + row)
+        self.register.write_text(self.row + self.row)
         self.invoke("check", "--complete", error="duplicate task T01")
-        register.write_text(row.replace(" M1 ", " M9 "))
+        self.register.write_text(self.row.replace(" M1 ", " M9 "))
         self.invoke("check", "--complete", error="unknown finding M9")
-        register.write_text(row)
-        reviews[0]["tags"] = ["M1", "T02"]
-        self.save("reviews", *reviews)
+        self.register.write_text(self.row)
+        self.reviews[0]["tags"] = ["M1", "T02"]
+        self.save("reviews", *self.reviews)
         self.invoke("check", "--complete", error="reviews-m1: task links disagree with register")
+
+    def test_shared_citation_must_remain_in_both_guides(self):
+        self.complete_index()
+        (self.index / "quality.jsonl").unlink()
+        self.invoke("check", "--complete", error="missing topic files: quality")
+        self.save("quality", self.quality)
+        self.overview.write_text("# Guide\n")
+        self.invoke("check", "--complete", error="source absent from audio guides: src-test")
+        self.overview.write_text(self.citation)
+        (self.plan / "research.md").write_text("# Research\n")
+        self.invoke("check", "--complete", error="source absent from quality guide: src-test")
+
+    def test_each_guide_citation_needs_a_topic_in_that_collection(self):
+        self.complete_index()
+        extra = dict(self.source, id="src-quality", url="https://example.org/q")
+        self.save("sources", self.source, extra)
+        self.save("quality", dict(self.quality, sources=["src-quality"]))
+        research = self.plan / "research.md"
+        technical = "# Research\n[Technical](https://example.org/q)\n"
+        research.write_text(technical)
+        self.invoke("check", "--complete")
+        for path, original, added, message in (
+                (research, technical, self.citation, "quality guide: unindexed citation src-test"),
+                (self.overview, self.citation, technical, "audio guides: unindexed citation src-quality"),
+                (research, technical, "[New](https://example.org/new)\n", "quality guide: unregistered citation")):
+            with self.subTest(message=message):
+                path.write_text(original + added)
+                self.invoke("check", "--complete", error=message)
+                path.write_text(original)
+
+    def test_quality_topics_match_tasks_and_requirements(self):
+        self.complete_index()
+        for tags, message in ((["Q02"], "unindexed quality task Q01"),
+                              (["Q01", "Q02", "Q99"], "unknown quality task Q99"),
+                              (["signal"], "quality-source: missing task tag")):
+            with self.subTest(tags=tags):
+                self.save("quality", dict(self.quality, tags=tags))
+                self.invoke("check", "--complete", error=message)
+        self.save("quality", self.quality)
+        self.requirements.write_text("| QR01 | Read | One file |\n")
+        self.invoke("check", "--complete", error="quality requirements disagree with task register")
+        self.requirements.write_text("| QR01 | Read | One file |\n" * 2)
+        self.invoke("check", "--complete", error="duplicate requirement QR01")
+        self.requirements.unlink()
+        self.invoke("check", "--complete", error="missing quality requirements")
+
+    def test_quality_dependency_errors_are_reported(self):
+        self.complete_index()
+        for rows, error in ((self.rows + self.rows, "duplicate quality task Q01"),
+                            (self.rows.replace("QR02", "QR01"), "Q02: expected QR02"),
+                            (self.rows.replace("Start", "Q23"), "Q01: unknown prerequisite Q23"),
+                            (self.rows.replace("Start", "Q02"), "quality task dependency cycle"),
+                            (self.rows.replace("Start", ""), "Q01: missing prerequisites")):
+            with self.subTest(error=error):
+                self.tasks.write_text(rows)
+                self.invoke("check", "--complete", error=error)
+        self.tasks.unlink()
+        self.invoke("check", "--complete", error="missing quality task register")
 
     def test_review_by_calendar_day_in_id_order(self):
         first = dict(self.source, id="src-first", accessed="2026-12-30T23:59:59Z")

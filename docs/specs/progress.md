@@ -50,7 +50,11 @@ make check-docs
 sha256sum build/ae7 build/ae7-desktop
 ```
 
-The implementation input digest is `c4d97a167b9373ec8d258633bf1b5b992c63f89bcd2e0d9b591d53b6a3e2c496`. It covers the listed paths, including packaging inputs in `packaging/`. It excludes the other guides, plans, build output and Aegis state. Check the complete archive hashes below as well. The [original plan](plan-for-review.md) still hashes to `9ed1a0231437d3f2cb646d8eec9426741e5c58fd8d59634a545ed8115af4280d`.
+At `89581660756d13b62d44e5203f0d14dcf5105534` the implementation input digest was `c4d97a167b9373ec8d258633bf1b5b992c63f89bcd2e0d9b591d53b6a3e2c496`. It covers the listed paths, including packaging inputs in `packaging/`. It excludes the other guides, plans, build output and Aegis state. Check the complete archive hashes below as well. The [original plan](plan-for-review.md) still hashes to `9ed1a0231437d3f2cb646d8eec9426741e5c58fd8d59634a545ed8115af4280d`.
+
+The [quality specification](audio-quality/README.md) adds an index supplement and validation of shared citations, requirements and task dependencies. The changed inputs to the command above are `tools/corpus.py` and `tests/test_corpus.py`. The updated input digest is `68b801b22da3690c94125b821a21f8be1e413842a4cdb5f514e71d54c4d28520`. The suite with those inputs passed 264 Python tests and three Blood tests, including one cached in the existing checkout. Blood reported zero lint findings. Both executable hashes still matched the table below. The [review record](audio-quality/review.md) distinguishes arithmetic and reference checks from the future DSP implementation.
+
+An independent export of the 147 tracked files at `8958166` with a fresh cache ran all three Blood tests and 259 Python tests, reported zero lint findings and reproduced both executables and development archives. Those earlier tests predate the additional corpus cases. Verify the current revision with `make reproducible` and `make reproducible-desktop`. The research files, plans and index checker remain outside both distribution archives.
 
 ## Read-only diagnostics and fixture traces
 
@@ -112,4 +116,4 @@ Both strict commands returned 1 for the base archives. The native CLI passed 3 c
 
 ## Next milestone
 
-Keep manual routing, physical signal and desktop policy distinct. For this listener the next hardware question is whether a known source reaches only the intended inner SB1521 3.5 mm output, with stable balance and verified return. Recheck identity, gain and levels without writing anything. Plan any new probe or playback with the owner before proceeding. Electrical and acoustic conclusions require the equipment in the [headphone protocol](../headphone-quality.md). A new session can start with offline reference calculations in `docs/specs/audio-quality/` while those gates remain open.
+Keep manual routing, physical signal and desktop policy distinct. For this listener the next hardware question is whether a known source reaches only the intended inner SB1521 3.5 mm output, with stable balance and verified return. Recheck identity, gain and levels without writing anything. Plan any new probe or playback with the owner before proceeding. Electrical and acoustic conclusions require the equipment in the [headphone protocol](../headphone-quality.md). Use the [next-session prompt](audio-quality/prompt.md) to start [Q01 and Q02](audio-quality/tasks.md#first-delivery) with a failing offline file-analysis test while those hardware gates remain open.

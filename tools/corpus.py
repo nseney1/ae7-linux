@@ -1,6 +1,7 @@
 """Validate and query the repository's audio research without a database or network."""
 import argparse
 from datetime import date, datetime
+from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ SOURCE = {"id", "title", "authors", "year", "venue", "kind", "url", "accessed"}
 TOPIC = {"id", "title", "tags", "evidence", "claim", "limit", "action", "sources", "paths", "guide"}
 KINDS = {"standard", "documentation", "paper", "preprint", "report"}
 EVIDENCE = {"standard", "corroborated", "reported", "research", "project", "proposal"}
+QUALITY_GUIDE = "docs/specs/audio-quality/research.md"
 
 
 def unique_fields(pairs):
@@ -72,8 +74,9 @@ def topic(record, root, registry):
     if not all(local_file(root, name) for name in record["paths"]):
         raise ValueError("invalid project path")
     name, _, anchor = record["guide"].partition("#")
-    if (not re.fullmatch(r"docs/audio/[A-Za-z0-9-]+\.md", name) or not local_file(root, name)
-            or not re.fullmatch("[a-z0-9-]+", anchor)):
+    guide_ok = (name == QUALITY_GUIDE if record["id"].startswith("quality-")
+                else re.fullmatch(r"docs/audio/[A-Za-z0-9-]+\.md", name))
+    if not guide_ok or not local_file(root, name) or not re.fullmatch("[a-z0-9-]+", anchor):
         raise ValueError("invalid guide link")
     guide = (root / name).read_text(encoding="utf-8")
     headings = re.findall(r"^#{1,6} +([A-Za-z0-9 -]+)$", guide, re.MULTILINE)
@@ -160,8 +163,83 @@ def review_links(root, records, findings):
             raise ValueError(f"{key}: task links disagree with register")
 
 
+def quality_links(root, records):
+    register = "docs/specs/audio-quality/tasks.md"
+    requirements = "docs/specs/audio-quality/requirements.md"
+    if not local_file(root, register):
+        raise ValueError("missing quality task register")
+    if not local_file(root, requirements):
+        raise ValueError("missing quality requirements")
+
+    # The work register starts with task, requirement and prerequisites.
+    # Later tables give examples with the task ID followed by prose.
+    graph = {}
+    for line in (root / register).read_text(encoding="utf-8").splitlines():
+        if not re.match(r"^\|\s*Q\d+\s*\|\s*QR\d+\s*\|", line):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|", 4)]
+        if len(cells) != 5:
+            raise ValueError("invalid quality task row")
+        task, requirement, after = cells[:3]
+        if task in graph:
+            raise ValueError(f"duplicate quality task {task}")
+        if requirement != "QR" + task[1:]:
+            raise ValueError(f"{task}: expected QR{task[1:]}")
+        if not after:
+            raise ValueError(f"{task}: missing prerequisites")
+        graph[task] = set() if after == "Start" else set(after.split())
+    for task, parents in graph.items():
+        unknown = parents - graph.keys()
+        if unknown:
+            raise ValueError(f"{task}: unknown prerequisite {min(unknown)}")
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError:
+        raise ValueError("quality task dependency cycle") from None
+
+    ids = set()
+    for line in (root / requirements).read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^\|\s*(QR\d+)\s*\|", line)
+        if match:
+            if match[1] in ids:
+                raise ValueError(f"duplicate requirement {match[1]}")
+            ids.add(match[1])
+    if not graph or ids != {"QR" + task[1:] for task in graph}:
+        raise ValueError("quality requirements disagree with task register")
+
+    indexed = set()
+    for key, item in records.items():
+        if not key.startswith("quality-"):
+            continue
+        tasks = {tag for tag in item["tags"] if re.fullmatch(r"Q\d+", tag)}
+        if not tasks:
+            raise ValueError(f"{key}: missing task tag")
+        if tasks - graph.keys():
+            raise ValueError(f"{key}: unknown quality task {min(tasks - graph.keys())}")
+        indexed.update(tasks)
+    if graph.keys() - indexed:
+        raise ValueError(f"unindexed quality task {min(graph.keys() - indexed)}")
+
+
+def guide_citations(records, topics, pages, label):
+    sources = {ref for item in topics for ref in item["sources"]}
+    documents = "\n".join(path.read_text(encoding="utf-8") for path in sorted(pages))
+    linked = set(re.findall(r"\]\((https?://[^)\s]+)\)", documents))
+    indexed = {records[ref]["url"] for ref in sources}
+    for ref in sorted(sources):
+        if records[ref]["url"] not in linked:
+            raise ValueError(f"source absent from {label}: {ref}")
+    for url in sorted(linked - indexed):
+        for key, item in records.items():
+            if item.get("url") == url:
+                raise ValueError(f"{label}: unindexed citation {key}")
+        raise ValueError(f"{label}: unregistered citation")
+
+
 def require_coverage(root, records):
     subjects = {"signal", "codecs", "dynamics", "listening", "restoration", "engineering", "reviews"}
+    if (root / "docs/specs/audio-quality").exists():
+        subjects.add("quality")
     missing = subjects - {key.partition("-")[0] for key in records}
     if missing:
         raise ValueError("missing topic files: " + ", ".join(sorted(missing)))
@@ -173,14 +251,18 @@ def require_coverage(root, records):
     if required - tags:
         raise ValueError("missing review tags: " + ", ".join(sorted(required - tags)))
 
-    guides = {root / item["guide"].partition("#")[0] for item in records.values() if "guide" in item}
+    # A technical reference cannot replace a citation in the installed guide.
+    user_topics = [item for key, item in records.items() if "guide" in item and not key.startswith("quality-")]
+    guides = {root / item["guide"].partition("#")[0] for item in user_topics}
     if local_file(root, "docs/audio/README.md"):
         guides.add(root / "docs/audio/README.md")
-    documents = "\n".join(path.read_text(encoding="utf-8") for path in sorted(guides))
-    for key, item in records.items():
-        if "url" in item and "](" + item["url"] + ")" not in documents:
-            raise ValueError(f"source absent from audio guides: {key}")
+    guide_citations(records, user_topics, guides, "audio guides")
+    if "quality" in subjects:
+        technical = [item for key, item in records.items() if key.startswith("quality-")]
+        guide_citations(records, technical, [root / QUALITY_GUIDE], "quality guide")
     review_links(root, records, findings)
+    if "quality" in subjects:
+        quality_links(root, records)
 
 
 def calendar_day(value):

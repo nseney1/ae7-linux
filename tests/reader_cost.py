@@ -1,4 +1,4 @@
-"""A disposable scalar carrier check. Compare identical work on fixtures only."""
+"""Disposable reader comparisons. Compare identical work on fixtures only."""
 import argparse
 from contextlib import redirect_stdout
 import io
@@ -15,11 +15,12 @@ import time
 
 import analysis_cost
 import benchmark
+from cli import Fixture
 from quality_cost import BUILD, compare, sha
 
 
-def candidate(root, lanes):
-    # Use the generic production recipe, changing one predicate only.
+def candidate(root, variant):
+    # Use the generic production recipe, changing one reader operation only.
     shutil.copytree(BUILD.parent / "src", root / "src")
     (root / "build").mkdir()
     shutil.copyfile(BUILD / "version.blood", root / "build/version.blood")
@@ -31,7 +32,7 @@ def candidate(root, lanes):
                        (bytes[i] == 0xf8 && bytes[i + 1] == 0x72 && bytes[i + 2] == 0x4e && bytes[i + 3] == 0x1f) {"""
     new = """let word = std.bytes.load_i32_le(bytes, n * 4)
                     if word == 0x4e1ff872 || word == 0x1f4e72f8 {"""
-    if lanes:
+    if variant == "lanes":
         old = "for n in 0..(bytes.len() / 4) {\n                    " + old
         new = """let a = std.simd.i32x8.splat(0x4e1ff872)
                 let b = std.simd.i32x8.splat(0x1f4e72f8)
@@ -47,14 +48,56 @@ def candidate(root, lanes):
                 }
                 for n in ((bytes.len() / 32) * 8)..(bytes.len() / 4) {
                     """ + new
-    if code.count(old) != 1:
-        raise ValueError("review carrier scan before comparison")
-    source.write_text(code.replace(old, new))
+    changes = [(old, new)]
+    if variant == "indexed":
+        changes = [("program.wide = Vec.with_capacity<i32>(frames * 2)",
+                    "program.wide = Vec.filled<i32>(frames * 2, 0)"),
+                   ("program.wide.push(value.to_i32())",
+                    "program.wide[offset * 2 + i] = value.to_i32()")]
+    if variant == "chunk":
+        # Keep lazy snapshot writes. Publish the running maximum once
+        # per successfully decoded wide chunk, including the last word.
+        start = "for i in 0..(count * 2) {\n                    let value = std.bytes.load_i32_le"
+        finish = "            }\n            offset = offset + count"
+        changes = [(start, "let highest = program.peak\n                " + start),
+                   ("program.peak = std.num.max(program.peak, magnitude(value))",
+                    "highest = std.num.max(highest, magnitude(value))"),
+                   (finish, "                if !checking { program.peak = highest }\n" + finish)]
+    for old, new in changes:
+        if code.count(old) != 1:
+            raise ValueError("review reader before comparison")
+        code = code.replace(old, new)
+    source.write_text(code)
     binary = root / "build/ae7"
     subprocess.run(["blood", "build", "--offline", "-o", binary], cwd=root, check=True, timeout=150,
                    env=dict(os.environ, BLOOD_CPU="generic", BLOOD_CC="clang-19", BLOOD_OFFLINE="1"),
                    stdout=subprocess.PIPE)
     return binary
+
+
+def preview_peaks(binaries):
+    checked = 0
+    devices = Fixture()
+    devices.setUp()
+    try:
+        devices.card(9)
+        path = devices.root / "peaks"
+        for bits, fmt in ((24, "S24_IN32_LE"), (32, "S32_LE")):
+            for index in (0, 8191, 8192, 16383, 16384, 16385):
+                data = bytearray(8193*8)
+                value = -(1 << (bits-1)) if index % 2 == 0 else (1 << (bits-1)) - 1
+                struct.pack_into("<i", data, index*4, value)
+                path.write_bytes(data)
+                expected = abs(value) << (32-bits)
+                for program in binaries.values():
+                    devices.binary = str(program)
+                    out = devices.cli("pcm", "play", path, "96000", fmt, "8193", pcm=True)
+                    if f"frames=8193 peak={expected}/2147483648\n" not in out or path.read_bytes() != data:
+                        raise ValueError("preview peak or source changed")
+                checked += 1
+    finally:
+        devices.doCleanups()
+    return checked
 
 
 def exercise(root, binaries):
@@ -115,7 +158,8 @@ def exercise(root, binaries):
         invalid = struct.pack("<i", 8388608)
         check(invalid+marker, "S24_IN32_LE", carrier)
         check(invalid+bytes(4096*8-4)+marker+bytes(4), "S24_IN32_LE", b"invalid signed 24-bit source sample")
-    return dict(exact_markers=exact, near_markers=near, lanes=lanes, tails=sorted(tails))
+    return dict(exact_markers=exact, near_markers=near, lanes=lanes, tails=sorted(tails),
+                preview_peaks=preview_peaks(binaries))
 
 
 def analysis_pair(root, programs, case, runs):
@@ -155,25 +199,72 @@ def analysis_pair(root, programs, case, runs):
     return compare(runs, case, sample)
 
 
+def refusals(root, programs, runs):
+    # A full logical extent may still fail on the first word. Include
+    # the resident pages and fault counts before and after this boundary.
+    raw = struct.pack("<iiii", -8388608, 8388607, -1, 0) * 480000
+    invalid = struct.pack("<i", 8388608)
+    sign = "invalid signed 24-bit source sample"
+    cancel = "canceled by signal 2"
+    args = ["analyze", "pcm", "source", "96000", "S24_IN32_LE", "960000"]
+    rows = []
+    for case, fault, data, error in (
+            ("size", "", raw[:-1], "PCM source size must be 7680000 bytes"),
+            ("head", "", invalid+raw[4:], sign),
+            ("last", "", raw[:-4]+invalid, sign),
+            ("marker", "", bytes.fromhex("72f81f4e")+raw[4:], "IEC 61937 data is not PCM material"),
+            ("io", "io", raw, "cannot read PCM source: Input/output error"),
+            ("interrupt", "interrupt", raw, cancel),
+            ("calculation", "calculation", raw, cancel),
+            ("swap", "swap", raw, "PCM source changed while reading")):
+        (root/"source").write_bytes(data)
+
+        def sample(key):
+            _, stats = analysis_cost.measure(root, data, programs[key], args, b"",
+                                             error=f"ae7: {error}\n".encode(), fault=fault)
+            return stats
+
+        rows.append(dict(compare(runs, case, sample), error=error))
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=30)
-    parser.add_argument("--lanes", action="store_true", help="compare an eight-lane check instead")
+    variant = parser.add_mutually_exclusive_group()
+    parser.set_defaults(mode="scalar")
+    for mode, description in (("lanes", "compare an eight-lane check instead"),
+                              ("indexed", "compare prefilled wide sample storage"),
+                              ("chunk", "compare a chunk-local peak accumulator"),
+                              ("stages", "time validation and snapshot construction")):
+        variant.add_argument("--"+mode, action="store_const", const=mode, dest="mode", help=description)
+    parser.add_argument("--refusals", action="store_true", help="time early and late input failures only")
     options = parser.parse_args()
     runs = options.runs
     if runs % 2 or not 4 <= runs <= 100:
         parser.error("expected an even number of runs from 4 to 100")
     if os.path.lexists("/dev/snd") or not os.geteuid():
         parser.error("requires an ordinary account without /dev/snd")
+    if options.mode == "stages":
+        if options.refusals:
+            parser.error("--refusals requires a reader comparison")
+        from reader_build import profile_reader
+        print(json.dumps(profile_reader(runs), allow_nan=False))
+        return
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        programs = dict(control=BUILD / "ae7", trial=candidate(root, options.lanes))
+        programs = dict(control=BUILD / "ae7", trial=candidate(root, options.mode))
         info = exercise(root, programs)
-        info["variant"] = "lanes" if options.lanes else "scalar"
+        info["variant"] = options.mode
         info.update(sha256={k: sha(v) for k, v in programs.items()},
                     fixture_sha256=sha(BUILD / "pcm.so"), started=time.strftime("%FT%TZ", time.gmtime()),
                     cpus=len(os.sched_getaffinity(0)), machine=platform.machine(), kernel=platform.release(),
                     load_before=os.getloadavg(), runs=runs)
+        if options.refusals:
+            info.update(rows=refusals(root, programs, runs), injector=sha(BUILD / "analysis_io.so"),
+                        load_after=os.getloadavg())
+            print(json.dumps(info, allow_nan=False))
+            return
         cases = [*analysis_cost.CASES, "prefix", "wide24"]
         info["analysis"] = [analysis_pair(root, programs, case, runs) for case in cases]
         capture = io.StringIO()

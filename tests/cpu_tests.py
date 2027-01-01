@@ -38,10 +38,76 @@ class CpuAudit(unittest.TestCase):
     def test_lane_comparison(self):
         self.compare_reader("lanes")
 
+    def test_indexed_comparison(self):
+        self.compare_reader("indexed")
+
+    def test_chunk_comparison(self):
+        self.compare_reader("chunk")
+
+    def test_failed_read_costs(self):
+        if os.path.lexists("/dev/snd") or not os.geteuid():
+            self.skipTest("requires an ordinary account without /dev/snd")
+        command = [sys.executable, "-B", "tests/reader_cost.py", "--runs", "4", "--indexed", "--refusals"]
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=240)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(str(Path.home()).encode(), result.stdout)
+        self.assertNotIn(b"/tmp/", result.stdout)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["variant"], "indexed")
+        self.assertEqual(data["sha256"]["control"], hashlib.sha256(CLI.read_bytes()).hexdigest())
+        self.assertNotEqual(data["sha256"]["trial"], data["sha256"]["control"])
+        reasons = {"size": "PCM source size must be 7680000 bytes",
+                   "head": "invalid signed 24-bit source sample", "last": "invalid signed 24-bit source sample",
+                   "marker": "IEC 61937 data is not PCM material", "io": "cannot read PCM source: Input/output error",
+                   "interrupt": "canceled by signal 2", "calculation": "canceled by signal 2",
+                   "swap": "PCM source changed while reading"}
+        for row in data["rows"]:
+            self.assertEqual(row["error"], reasons.pop(row["case"]))
+            self.assertEqual(len(row["warmup"]), 2)
+            self.assertEqual(len(row["observations"]), 4)
+            for pair in row["observations"]:
+                for key in ("control", "trial"):
+                    self.assertGreater(pair[key]["peak_kib"], 0)
+                    self.assertGreaterEqual(pair[key]["minor_faults"], 0)
+        self.assertFalse(reasons)
+
+    def test_reader_stages(self):
+        if os.path.lexists("/dev/snd") or not os.geteuid():
+            self.skipTest("requires an ordinary account without /dev/snd")
+        command = [sys.executable, "-B", "tests/reader_cost.py", "--runs", "4", "--stages"]
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=240)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(str(Path.home()).encode(), result.stdout)
+        self.assertNotIn(b"/tmp/", result.stdout)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["variant"], "stages")
+        self.assertEqual(data["refusals"], 21)
+        cases = {(n, bits, kind, trial) for n, bits, kind in (
+            (1, 24, "rails"), (4097, 24, "rails"), (960000, 24, "rails"), (960000, 32, "rails"),
+            (960000, 24, "zero"), (960000, 32, "zero")) for trial in ("combined", "split")}
+        self.assertEqual(len(data["rows"]), len(cases))
+        for row in data["rows"]:
+            n = row["frames"]
+            cases.remove((n, row["bits"], row["pattern"], row["mode"]))
+            self.assertEqual(len(row["warmup"]), 2)
+            self.assertEqual(len(row["observations"]), 4)
+            for pair in row["observations"]:
+                for side, mode in (("control", row["against"]), ("trial", row["mode"])):
+                    stats = pair[side]
+                    self.assertEqual(stats["verified"], 2*n)
+                    self.assertEqual(stats["chunks"], 0 if mode == "plain" else (n+4095)//4096)
+                    self.assertEqual(stats["staged_words"], 2*n if mode == "split" else 0)
+                    self.assertEqual(stats["peak"], (2**31 if row["bits"] == 24 else 2**23)
+                                     if row["pattern"] == "rails" else 0)
+                    for key in ("reader_ns", "input_ns", "scan_ns", "convert_ns", "append_ns"):
+                        self.assertIs(type(stats[key]), int)
+                        self.assertGreaterEqual(stats[key], 0)
+        self.assertFalse(cases)
+
     def compare_reader(self, mode):
         if os.path.lexists("/dev/snd") or not os.geteuid():
             self.skipTest("requires an ordinary account without /dev/snd")
-        args = [] if mode == "scalar" else ["--lanes"]
+        args = [] if mode == "scalar" else ["--" + mode]
         result = subprocess.run([sys.executable, "-B", "tests/reader_cost.py", "--runs", "4", *args],
                                 cwd=ROOT, capture_output=True, timeout=300)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -52,6 +118,7 @@ class CpuAudit(unittest.TestCase):
         self.assertEqual(control, hashlib.sha256(CLI.read_bytes()).hexdigest())
         self.assertNotEqual(control, trial)
         self.assertEqual(report["variant"], mode)
+        self.assertEqual(report["preview_peaks"], 12)
         self.assertEqual(report["exact_markers"], 36)
         # Both byte orders on all lanes and one scalar word after a vector.
         self.assertEqual(report["lanes"], 16)

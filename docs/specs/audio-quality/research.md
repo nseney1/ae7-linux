@@ -64,6 +64,8 @@ For Opus, read [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716.html), [RFC 825
 
 The [2027-01-01 local comparison](codec.md) checks [Ogg pages](https://www.rfc-editor.org/rfc/rfc3533.html) separately from Opus packets. It uses [FFmpeg codec options](https://ffmpeg.org/ffmpeg-codecs.html) from a known installed build for a one-off comparison. The report records the relevant editions, verified corrections, unresolved errata checks, local licenses, precision loss and measured costs. No external tool is a new build or test requirement.
 
+For [stored-file comparisons](seek.md) on 2027-01-01 UTC I checked the [FFmpeg command reference](https://ffmpeg.org/ffmpeg.html) on input seeking and output trimming, the [protocol restrictions](https://ffmpeg.org/ffmpeg-protocols.html), the installed help and license, [Ogg corrections 6796 and 8825](https://www.rfc-editor.org/rfc/inline-errata/rfc3533.html), pre-roll and the missing-frame rules. The separate RFC 8251 errata search remained inaccessible. The current online reference may differ from the local executable. Both decoder requests use only generated stored files. No reference code, media or codec is imported into the project.
+
 [BSCodec, EACL 2026](https://aclanthology.org/2026.findings-eacl.245/) and [token-completion bandwidth extension](https://arxiv.org/abs/2609.38502) are research candidates. Compare fidelity, content preservation, invented details, generalization, compute, latency, licensing and offline operation. Never silently synthesize a new high-frequency band or modify a reference source. Conventional AAC and MP3 need separate decoder, delay and licensing decisions. Keep [IEC 61937-3](https://webstore.iec.ch/en/publication/67665) framed transport outside processing.
 
 ## Voice and restoration

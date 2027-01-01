@@ -92,11 +92,60 @@ def streaminfo(bits, frames=960, rate=48000):
 
 
 class Containers(unittest.TestCase):
+    def test_undeclared_concealment(self):
+        import codec_frames as lab
+        pages = ogg_pages()
+        # Keep sequence, duration and checksum consistent. The packet
+        # has a configuration byte, but the actual frame is absent.
+        pages[3] = container_page(3, 4, 1272, b"\xfc")
+        with self.assertRaisesRegex(ValueError, "^undeclared Opus concealment$"):
+            lab.ogg_info(b"".join(pages), 960)
+
     def test_gap(self):
         import codec_frames as lab
         pages = ogg_pages()
         with self.assertRaisesRegex(ValueError, "^Ogg page order$"):
             lab.ogg_info(b"".join(pages[:2] + pages[3:]), 960)
+
+    def test_declared_concealment(self):
+        import codec_frames as lab
+        pages = ogg_pages()[:2]
+        # Cross both lacing boundaries and include a final crop.
+        for i, size in enumerate((254, 255, 256, 1275, 320)):
+            pages.append(container_page(i+2, 4 if i == 4 else 0, (i+1)*960-648*(i == 4),
+                                        b"\xfc"+bytes([i])*(size-1)))
+        original = b"".join(pages)
+        for slots in ((1,), (1, 2, 3), (1, 3)):
+            gone, replacement = lab.loss_streams(original, 3840, slots)
+            self.assertEqual(gone, b"".join(page for i, page in enumerate(pages) if i-2 not in slots))
+            with self.assertRaisesRegex(ValueError, "^Ogg page order$"):
+                lab.ogg_info(gone, 3840)
+            expected = pages.copy()
+            for slot in slots:
+                expected[slot+2] = container_page(slot+2, 0, (slot+1)*960, b"\xfc")
+            self.assertEqual(replacement, b"".join(expected))
+            with self.assertRaisesRegex(ValueError, "^undeclared Opus concealment$"):
+                lab.ogg_info(replacement, 3840)
+            r = lab.ogg_info(replacement, 3840, concealed=slots)
+            self.assertEqual((r["packets"], r["pre_skip"], r["pad"]), (5, 312, 648))
+            self.assertEqual(r["payload"], sum(1 if i in slots else n
+                                               for i, n in enumerate((254, 255, 256, 1275, 320))))
+            with self.assertRaisesRegex(ValueError, "^missing Opus concealment$"):
+                lab.ogg_info(original, 3840, concealed=slots)
+            with self.assertRaisesRegex(ValueError, "^undeclared Opus concealment$"):
+                lab.loss_streams(replacement, 3840, slots)
+        for slots in ((), (0,), (-1,), (1, 1), (3, 2), (4,), (5,), (True,), (1.0,), (1, 2, 3, 4)):
+            with self.subTest(slots=slots), self.assertRaisesRegex(ValueError, "^invalid loss positions$"):
+                lab.loss_streams(original, 3840, slots)
+        for packet in (b"\xf8", b"\xf8x"):
+            altered = b"".join(pages[:3] + [container_page(3, 0, 1920, packet)] + pages[4:])
+            with self.assertRaisesRegex(ValueError, "^changed Opus configuration$"):
+                if len(packet) == 1:
+                    lab.ogg_info(altered, 3840, concealed=(1,))
+                else:
+                    lab.loss_streams(altered, 3840, (1,))
+        with self.assertRaisesRegex(ValueError, "^Ogg checksum$"):
+            lab.loss_streams(original[:-1]+b"x", 3840, (1,))
 
     def test_timing(self):
         import codec_frames as lab

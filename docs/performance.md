@@ -26,6 +26,12 @@ The signed 24-bit trial used sign validation to rule out aligned carrier markers
 
 On 2027-01-01 UTC, two external codec processes operating on 48001 generated stereo S16 frames at 48000 Hz took more CPU than two matched PCM copies through the same tool. The median paired increase over 30 pairs was 4.281 ms for FLAC and 9.741 to 12.789 ms across four Opus rates. Those measurements include child startup and piping. They apply only to the installed comparison tool. See the [precision limits](audio/codecs.md#local-comparison) and the source record in `docs/specs/audio-quality/codec.md`.
 
+## Stored file seeks
+
+On 2027-01-01 UTC, a second external comparison based on `99caf94` used the same generated inputs as the [codec trial](audio/codecs.md#local-comparison). It timed 330 pairs of complete processes at 48 kHz S16 with the existing FFmpeg 6.1.1-3ubuntu5. The 500 ms FLAC seek matched the full decode after trimming. Its median paired CPU change was +0.1415 ms with an interval of −1.1260 to +3.6800 ms. Direct Opus seeking at 128 kbit/s saved 1.7405 ms for `opus` and 1.9875 ms for `libopus`. Both returned different samples. The increased pre-roll request still changed them. Every loss-pattern CPU interval included zero. Peak process use reached 46988 KiB.
+
+For the exact build, request order, channel errors and elapsed tails see `docs/specs/audio-quality/seek.md` in the checkout. These timings include external startup and pipes. They apply only to the generated material and say nothing about audibility, live decoding or AE7 resource use.
+
 ## Stereo meter comparison
 
 On 2027-01-01 UTC, 390 paired offline measurements covered conversion, loudness and spectrum experiments. For ten seconds of 96 kHz stereo S32, the meter that first converted to 48 kHz used 727.232 ms median CPU and 17628 KiB maximum peak RSS. Filtering on the original clock used 907.290 ms and 10144 KiB. The median within-pair CPU increase was 169.835 ms. Elapsed p95 went from 918.645 to 1299.977 ms. A shorter 88.2 kHz comparison gave a median change of −1.456 ms. The methods also [differ near the band edge](audio/dynamics.md#loudness). See `docs/specs/audio-quality/meter-comparison.md` in the source tree for the signals, unfavorable results and all 13 controls. No active audio path uses these meters.

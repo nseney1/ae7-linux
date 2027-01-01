@@ -72,12 +72,25 @@ def page_checksum(page):
     return value
 
 
-def ogg_info(data, frames):
+def ogg_info(data, frames, *, concealed=()):
     """Verify container timing only for the fixed 48 kHz stereo experiment."""
+    return _opus_pages(data, frames, concealed)[0]
+
+
+def _positions(slots):
+    require(type(slots) is tuple and 1 <= len(slots) <= 3
+            and all(type(i) is int and 1 <= i < 501 for i in slots)
+            and tuple(sorted(set(slots))) == slots, "invalid loss positions")
+
+
+def _opus_pages(data, frames, concealed):
+    if concealed != ():
+        _positions(concealed)
     require(0 < frames <= 480000 and len(data) <= LIMIT, "Ogg length")
     at = count = payload = 0
     serial = None
     ended = False
+    pages = []
     while at < len(data):
         require(not ended, "Ogg end")
         require(count < 504 and len(data)-at >= 27, "Ogg length")
@@ -106,6 +119,13 @@ def ogg_info(data, frames):
             require(1 <= len(packet) <= 1275 and packet[0] & 3 == 0, "Opus packet")
             config = packet[0] >> 3
             require(config in (1, 5, 9, 13, 15, 19, 23, 27, 31), "Opus duration")
+            if count-2 in concealed:
+                require(not flags, "invalid loss positions")
+                require(len(packet) == 1, "missing Opus concealment")
+                require(packet[0] == pages[-1][2], "changed Opus configuration")
+            else:
+                require(len(packet) > 1, "undeclared Opus concealment")
+            pages.append((at, end, packet[0]))
             payload += len(packet)
             expected = (count-1)*960
             ended = flags == 4
@@ -117,7 +137,33 @@ def ogg_info(data, frames):
         at = end
         count += 1
     require(ended, "Ogg end")
-    return dict(pre_skip=skip, pad=pad, packets=count-2, payload=payload, overhead=len(data)-payload)
+    require(not concealed or concealed[-1] < len(pages)-1, "invalid loss positions")
+    info = dict(pre_skip=skip, pad=pad, packets=count-2, payload=payload, overhead=len(data)-payload)
+    return info, pages
+
+
+def loss_streams(data, frames, slots):
+    """Remove pages or explicitly request concealment on known generated packets."""
+    _positions(slots)
+    _, pages = _opus_pages(data, frames, ())
+    require(slots[-1] < len(pages)-1, "invalid loss positions")
+    dropped, requested = bytearray(), bytearray()
+    start = 0
+    for i in slots:
+        at, end, toc = pages[i]
+        require(toc == pages[i-1][2], "changed Opus configuration")
+        dropped.extend(data[start:at])
+        requested.extend(data[start:at])
+        # Keep header, stream, position and sequence. One lacing value
+        # describes the TOC alone, with zero bytes of coded audio.
+        page = bytearray(data[at:at+26])
+        page.extend((1, 1, toc))
+        struct.pack_into("<I", page, 22, page_checksum(page))
+        requested.extend(page)
+        start = end
+    dropped.extend(data[start:])
+    requested.extend(data[start:])
+    return bytes(dropped), bytes(requested)
 
 
 def compare_pcm(source, decoded, bits, *, lossless=True):

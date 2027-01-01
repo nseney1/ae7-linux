@@ -10,6 +10,8 @@ On 2027-01-01 UTC a separate process encoded and decoded **only original generat
 
 ## Digital results
 
+The [follow-up with stored files](seek.md) compares five seek positions, two Opus decoders, whole-page removal and three patterns of explicit missing-frame requests. All earlier source and encoded hashes were matched. Preserve the precision failures below even when a suffix matches the full decode.
+
 The first 4801-frame probe at 48 kHz round-tripped 16- and 24-bit integers. Its 32-bit result had 24 valid bits. A second probe removed one 20 ms Opus page. The external decode returned 47041 instead of 48001 frames. The first new local gap test found no container checker. The [expanded tests](../../../tests/codecs.py) now reject page loss, altered data, wrong timing, nonzero gain, unexpected tags, incompatible layouts, a changed final word, truncation and wrong FLAC precision. Run `python3 -B tests/codecs.py -v` without any external decoder.
 
 The measured inputs were one second plus one frame of two different sweeps with known excursions and a small final pair. No normalization, fitting, level compensation or alignment search. Compare every decoded frame in order. A single differing bit or changed width fails lossless acceptance. For lossy coding the result is descriptive only. The 100 ms output trim reproduced the exact corresponding suffix in every complete case. That is a decoded trim check. Random-access seeking in a stored asset was not tested.

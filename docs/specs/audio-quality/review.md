@@ -32,6 +32,8 @@ The [changing echo experiment](echo.md) exposed a blocked report on SIGINT, degr
 
 The [blind overlap trial](overlap.md) hides reference labels until after adaptation. A path change and a wanted signal produced the same two observed channels. The rule trained on both. Reject it even if its error after the path change is small. A reference available only to the scorer cannot inform an online decision.
 
+A zero-length frame in a well-formed packet passed the original reference check. The [loss comparison](seek.md) now requires its exact declared position and checks unaffected regions. Full duration did not guarantee the original samples, even after an apparently successful seek. Keep the per-decoder evidence and the four encoder precision failures.
+
 The [bounded worker trial](batches.md) checks guard positions and owner and process clocks together. Every pooled comparison spent additional CPU and reached a higher maximum peak RSS. Even a lower group median can hide a higher p99. A threshold on concurrent jobs does not establish a limit on total runtime threads.
 
 The first [heap report](allocations.md) accepted a different target with matching counters. Require the executable path, build mode and size as well as a known-output replay, consistent site totals and direct subprocess checks. One automatic profiler invocation launched the target five times. Its elapsed time cannot stand in for a single analysis. Resident-memory observation also had a measurable cost.

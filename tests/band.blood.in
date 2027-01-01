@@ -1,0 +1,166 @@
+// Test-only serial reconstruction. Bounds and hypotheses are in band-model.md.
+// Times are signed ticks at 128 per frame. No phase delay is added to the file.
+@derive(std.Json)
+struct BandTables {
+    taps: Vec<f64>
+    weights: Vec<f64>
+}
+
+priv fn band_tables() -> BandTables {
+    let taps = Vec.filled<f64>(8*128, 0.0)
+    taps[63] = 1.0
+    for phase in 1..8 {
+        let sum = 0.0
+        for k in 0..128 {
+            let t = (63.0 + phase.to_f64()/8.0 - k.to_f64()) * std.f64.TAU / 2.0
+            let w = (t/40.0).sin() / (t/40.0)
+            let w4 = w*w*w*w
+            let h = t.sin()/t * w4*w4
+            taps[phase*128+k] = h
+            sum = sum + h
+        }
+        for k in 0..128 {
+            let i = phase*128+k
+            taps[i] = taps[i]/sum
+        }
+    }
+    let weights = Vec.filled<f64>(16*12, 0.0)
+    for phase in 0..16 {
+        let position = 5.0 + phase.to_f64()/16.0
+        for j in 0..12 {
+            let w = 1.0
+            for k in 0..12 {
+                if k != j { w = w * (position-k.to_f64()) / (j.to_f64()-k.to_f64()) }
+            }
+            weights[phase*12+j] = w
+        }
+    }
+    BandTables { taps, weights }
+}
+
+@derive(std.Json)
+struct BandChannel {
+    slot: str
+    sample_peak: f64 = 0.0
+    peak: f64 = 0.0
+    index: Option<i64> = .None
+    estimate_db: Option<f64> = .None
+    lower: f64 = 0.0
+    upper: f64 = 0.0
+    sinc_gap: f64 = 0.0
+}
+
+@derive(std.Json)
+struct BandSummary {
+    method: str = "sinc8-40-v1"
+    qualified: bool = false
+    grid: u64 = 128
+    factor: u64 = 8
+    rate_hz: u64
+    format: str
+    frames: u64
+    channels: Vec<BandChannel>
+}
+
+// The eighth backward difference also includes the eight trailing zeros.
+// These sums of signed integers scaled by a shared power of two are exact.
+priv fn eighth(x: [f64], i: u64) -> f64 {
+    x[i]+x[i-8] - 8.0*(x[i-1]+x[i-7]) + 28.0*(x[i-2]+x[i-6])
+        - 56.0*(x[i-3]+x[i-5]) + 70.0*x[i-4]
+}
+
+priv fn band_channel(source: Program, side: u64, table: BandTables, fd: i32, screen: bool)
+    -> BandChannel needs { Interrupt } fails { Error } {
+    let result = BandChannel { slot: if side == 0 { "FL" } else { "FR" } }
+    // Duplicated rings keep each dot product contiguous across wrap.
+    let history = Vec.filled<f64>(256, 0.0)
+    let coarse = Vec.filled<f64>(24, 0.0)
+    let narrow = source.source_format == "S16_LE"
+    // source.peak covers *both* channels, including the as yet unread
+    // suffix of this pass. It is already shifted for S24_IN32_LE.
+    let scale = if narrow { 32768.0 } else { 2147483648.0 }
+    let margin = 0.103 * source.peak.to_f64()/scale
+    let power = 0.0
+    // Frame i enters at the right edge of cell n=i-64. The final cell
+    // includes the look-ahead required for the last fine-grid interval.
+    for i in 0..(source.frames + 128) {
+        if i % 64 == 0 { check_cancel(fd)? }
+        let head = i % 128
+        let sample = if i >= source.frames { 0.0 }
+            else if narrow { source.narrow[2*i+side].to_f64()/32768.0 }
+            else { source.wide[2*i+side].to_f64()/2147483648.0 }
+        history[head] = sample
+        history[head+128] = sample
+        result.sample_peak = std.num.max(result.sample_peak, sample.abs())
+        let delta = eighth(history, head+128)
+        power = power + delta*delta
+        for p in 0..8 {
+            let value = history[head+64]
+            if p != 0 {
+                value = 0.0
+                for k in 0..128 {
+                    value = value + history[head+1+k] * table.taps[p*128+k]
+                }
+            }
+            let pos = 8*i+p
+            let c = pos % 12
+            coarse[c] = value
+            coarse[c+12] = value
+            // Between these endpoints the curvature, tails and numerical
+            // errors together cost <0.101907 M. Equal peaks keep the first.
+            if screen && std.num.max(coarse[c+6].abs(), coarse[c+7].abs()) + margin <= result.peak {
+                continue
+            }
+            // Nodes -5 through +6 relative to the left endpoint.
+            for a in 0..16 {
+                let y = coarse[c+6]
+                if a != 0 {
+                    y = 0.0
+                    for k in 0..12 {
+                        y = y + coarse[c+1+k] * table.weights[a*12+k]
+                    }
+                }
+                if y.abs() > result.peak {
+                    result.peak = y.abs()
+                    result.index = .Some((pos.to_i64()-8*64-6)*16 + a.to_i64())
+                }
+            }
+        }
+    }
+    let m = result.sample_peak
+    if m > 0.0 {
+        let power4 = 1.9*1.9*1.9*1.9
+        result.lower = std.num.max(m, result.peak - 0.000016*m)
+        result.upper = result.peak + 0.00048*m
+        result.sinc_gap = 0.45 * power.sqrt() / (power4*power4)
+        result.estimate_db = .Some(20.0 * result.peak.log10())
+    }
+    result
+}
+
+priv fn band_trial(args: [str]) -> str needs { std.sys.Env, std.sys.Fs, Interrupt } fails { Error } {
+    if args.len() == 1 && args[0] == "--coefficients" { return std.json.encode(band_tables()) }
+    check_analysis_path()?
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let screen = args.len() == 7 && args[6] == "--screen"
+    let source = if screen { analysis_source(args[0..6], token.fd)? }
+                 else { analysis_source(args, token.fd)? }
+    let table = band_tables()
+    let left = band_channel(source, 0, table, token.fd, screen)?
+    let right = band_channel(source, 1, table, token.fd, screen)?
+    let out = BandSummary { rate_hz: std.num.parse_u64(args[3]) ?? 0, frames: source.frames,
+                            format: source.source_format.clone(), channels: [left, right] }
+    let line = std.json.encode(out)
+    if line.len() >= 4096 { fail Error { message: "trial summary too large" } }
+    check_cancel(token.fd)?
+    line
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        let .Ok(line) = try band_trial(std.os.args()) else { return 1 }
+        let .Ok(_) = try std.sys.Stdio.write_out_no_sigpipe("$line\n") else { return 1 }
+        0
+    }
+}

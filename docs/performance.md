@@ -2,6 +2,10 @@
 
 See the new file measurements below and the earlier [CPU comparison and threading trial](#cpu-review-on-2027-01-01-utc).
 
+## Reconstruction cost
+
+The Q03 study in the source tree at `docs/specs/audio-quality/band-model.md` compared startup and validation with a serial reconstruction, then compared the same binary with and without optional screening. On this host on 2027-01-01 UTC the 960000-frame median CPU cost fell from 2799.86 to 1347.53 ms with screening. Maximum peak RSS stayed at 10128 KiB for both. A follow-up with unequal channels raised p95 elapsed from 65.71 to 76.90 ms. The follow-up failed the stated acceptance rule. Keep serial computation as the reference. The trial is outside the CLI and the model alone cannot provide a protective ceiling.
+
 ## File analysis cost
 
 On 2027-01-01 UTC the serial analyzer `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` ran against validation control `9dc1c262f20e8ab191133d0b02b063502a53c5d9298d187fe3ec3d74a79f37fd`. Both use Blood 0.0.29, Clang 19.1.1, generic x86-64 and the same snapshot reader, size, bytes and cancellation checks. The control reports only the frame count and existing transfer-scale peak. The difference includes executable startup and output formatting. The prior CLI has no analyzer timing.

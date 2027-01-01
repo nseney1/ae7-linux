@@ -14,6 +14,8 @@ At 96 kHz a 32-frame period spans about 0.33 ms. A fixed 1 ms pause could outlas
 
 Keep rate, source, gain, processing and load fixed. Test the larger buffer first. Require every trial to complete without XRUNs or lost frames before considering smaller settings. A successfully configured device and an offline simulation give no measured physical latency.
 
+In a [linked dry-plan experiment](../performance.md#review-and-startup), checking every sample and the graph again after configuration caught changes that the peak could not reveal. The extra read also held a simulated stream open while the filesystem responded. A bounded number of reads gives no upper bound on storage latency. The experiment stays separate from the installed CLI.
+
 ## Workers
 
 In the project’s January 2027 fixture experiment the same analysis ran serially or through a task pool on synthetic markers with long silent gaps. One set of three markers ran slower with the pool. A batch of 32 sets finished sooner with the pool but consumed more aggregate CPU. The project performance report includes the paired results. These observations include startup, scheduling and shutdown. They do not predict an audio deadline on another machine.
@@ -22,7 +24,11 @@ Keep one owner for each ALSA transaction. Serial service simplifies cancellation
 
 For any worker experiment, bound queues and memory, give stateful filters ordered ownership, and compare identical inputs and results. Measure elapsed time, total user and system CPU across all workers, context switches, peak memory and tail completion time. Test worker loss, stale input and cancellation while work is in flight. If a task finishes sooner by spending more CPU, report both results.
 
+A [follow-up with bounded groups](../performance.md#bounded-batches) kept the same cancellation checks on both paths. Four active jobs still created five threads in one isolated trace. A large batch reduced typical elapsed time on this machine while increasing total CPU, peak memory and the longest one percent of group times on the sparse case. Both fallback controls remained serial. Job counts, runtime threads and memory in use are different measurements.
+
 ## Arithmetic
+
+Measure early and late refusals as well as successful files. In the [reader comparison](../performance.md#snapshot-storage), initializing a complete snapshot in advance reduced CPU for valid full-length inputs. It also raised the maximum resident size on an invalid first sample. The CLI keeps the original serial reader.
 
 The native path preserves exact integer samples and retains short-transfer tails. Metering reuses a period. Recording reserves a finite destination and publishes only accepted bytes. Marker analysis retains one channel for correlation while checking both channels for clipping. It reuses overlapping window energy and rejects impossible candidates using a conservative bound on the uncomputed dot product. [Prefix norm bounds in similarity search](https://davidanastasiu.net/pdf/papers/2014-AnastasiuK-ICDE-l2ap.pdf) illustrate the general technique. The project-specific bound depends on its exact marker and thresholds. Re-prove it before changing either.
 
@@ -42,7 +48,7 @@ Build coefficients, plans, delay lines and scratch buffers before the first samp
 
 Keep meter and analysis outputs limited to necessary summaries. Treat recordings, personal calibration data, graphs, file paths, model inputs and individual responses as private. A new export needs explicit approval, a convention for provenance, a bounded size and a private create-new destination. Check that errors, cancellation and debugging output cannot disclose the input. Preserve existing files. Distinguish a failed stream from a later write or close error.
 
-A future processing request must identify the source, destination, ordered stages, coefficients, format, channel map, maximum level, time limit and restoration plan. Recheck before the first sample and on invalidation. A stale or canceled plan has no authority. Stop the streams before recovery. Preserve the original error and unresolved cleanup together.
+A future processing request must identify the source, destination, ordered stages, coefficients, format, channel map, maximum level, time limit and restoration plan. Recheck before the first sample and on invalidation. A stale or canceled plan has no authority. Stop the streams before recovery. Preserve the original error and unresolved cleanup together. The disposable playback test sends a single challenge to a temporary controlling terminal and checks expiry again throughout a simulated transfer. Its time limits are test inputs. The shipped command has no such challenge or new permission.
 
 ## Delivery
 

@@ -12,6 +12,10 @@ In the checkout, `python3 -B tests/benchmark.py --cpu --observations --runs 30` 
 
 On 2027-01-01 UTC, 840 paired runs across 28 simulated workloads matched expected behavior against the preserved pre-analysis binary. A further 100 pairs for the ten-second 24-bit preview showed a median paired CPU increase of 1.082 ms. Even comparing the current executable against itself gave a nonzero difference of −0.134 ms in another run. A scalar word comparison and a generic eight-lane trial both failed to reduce preview cost. Keep the existing reader and the unresolved regression in view. The checkout records individual settings, unfavorable results, uncertainty, accepted bytes and exact commands in `docs/specs/audio-quality/native-cost.md`.
 
+## Snapshot storage
+
+On 2027-01-01 UTC, 3720 paired measurements covered the wide reader, two trial storage or peak changes and eight failure paths. In a 100-pair repeat, indexed writes to a prefilled vector saved 0.408 ms median paired CPU for a 24-bit preview. Short simulated duplex elapsed p95 rose from 6.692 to 7.369 ms. In a separate 30-pair run an invalid first sample raised the maximum process peak from 3028 to 3196 KiB. A trial keeping the wide peak local within each chunk added 0.853 ms of median paired CPU on the preview. Both failed the cost criteria. Repeat from the checkout with `BLOOD_JOBS=2 python3 -B tests/reader_cost.py --runs 30 --indexed --refusals` after the offline fixture build. See `docs/specs/audio-quality/snapshot.md` for successful inputs, all phases, controls, timing overhead and limitations. The earlier preview regression remains open.
+
 ## External codec comparison
 
 On 2027-01-01 UTC, two external codec processes operating on 48001 generated stereo S16 frames at 48000 Hz took more CPU than two matched PCM copies through the same tool. The median paired increase over 30 pairs was 4.281 ms for FLAC and 9.741 to 12.789 ms across four Opus rates. Those measurements include child startup and piping. They apply only to the installed comparison tool. See the [precision limits](audio/codecs.md#local-comparison) and the source record in `docs/specs/audio-quality/codec.md`.
@@ -51,6 +55,12 @@ On 2027-01-01 UTC two 300-pair runs compared aggregate reports for fixed synthet
 ## Duplex service
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.
+
+## Review and startup
+
+On 2027-01-01 UTC a linked test checked the generated dry plan and every sample after simulated configuration. Across 30 pairs with ten seconds of 96 kHz 24-bit stereo, this added 1.184 ms of median paired CPU. Median preparation CPU from configuration to the first attempted write rose from 0.283 to 3.703 ms. Maximum process peak memory went from 11508 to 11548 KiB. Both sides accepted identical bytes on 29768 attempted writes. See `docs/specs/audio-quality/dry-review.md` in the checkout for all 270 pairs including cancellation and failed close. File access after negotiation can stall. No live change or bounded startup time follows from this test.
+
+A second 270 pairs compared two linked tests with that same dry check and an automated terminal reply. Adding a fresh challenge and a lifetime checked through drain increased paired median CPU by 1.150 ms on the ten-second 24-bit file. Elapsed p95 was 147.436 / 145.324 ms and maximum peak memory was 11544 / 11572 KiB. These are separate synthetic observations on 2027-01-01 UTC. They measure neither human response nor hardware delivery.
 
 ## File analysis cost
 
@@ -261,6 +271,10 @@ The disposable `analysis_workers.py` build uses the production estimator with ei
 | 32 | 3.6737 | 2.0168 | 3.5005 | 7.455 | 40 | 0 |
 
 Only a batch reduced elapsed time, with extra CPU and context switches. No fixed thread count, extension set or processor model is assumed. An optional offline batch path would need its own latency, CPU and output checks. The production CLI uses no worker pool.
+
+### Bounded batches
+
+On 2027-01-01 UTC a second trial limited each dispatch to four synthetic markers and tested partial groups, changed input, missing capacity and interruption. In 360 pairs, all ten pooled workloads cost more total CPU than their matched serial controls. At four active jobs, 32 sparse sets added 1.869 ms median paired CPU. Elapsed p95 fell from 4.438 to 3.246 ms while group p99 rose from 162.3 to 506.7 µs. Maximum peak RSS rose from 3156 to 3484 KiB. An isolated trace found five new threads for that job limit and zero in either serial fallback. Use `BLOOD_JOBS=2 python3 -B tests/batches.py --runs 30` after the offline fixture build. The source record `docs/specs/audio-quality/batches.md` gives the negative controls, clock limits, dense cases and the separate stack mapping observations. No worker change was made to the CLI.
 
 ### Cost relative to the original review
 

@@ -79,6 +79,26 @@ def headings(path):
     yield from re.findall(r'id="([^"]+)"', text)
 
 
+def check_table(source, lines, number):
+    """Require at least one complete row in the guides' pipe tables."""
+    width = lines[number-1].count("|")
+
+    def check_width(index):
+        line = lines[index].rstrip()
+        if not line.endswith("|") or line.replace(r"\|", "").count("|") != width:
+            raise ValueError(f"{source}:{index+1}: inconsistent table width")
+
+    if number == 1 or not lines[number-2].startswith("|"):
+        raise ValueError(f"{source}:{number}: missing table header")
+    check_width(number-2)
+    if number >= len(lines) or not lines[number].startswith("|"):
+        raise ValueError(f"{source}:{number}: empty table")
+    index = number
+    while index < len(lines) and lines[index].startswith("|"):
+        check_width(index)
+        index += 1
+
+
 def local_links():
     files = list(ROOT.glob("*.md"))
     for directory in ("docs", "integration", "packaging"):
@@ -89,11 +109,14 @@ def local_links():
         if not source.resolve().is_relative_to(ROOT):
             raise ValueError(f"guide outside checkout: {source.name}")
         fence = False
-        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+        lines = source.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, 1):
             if line.lstrip().startswith("```"):
                 fence = not fence
             if fence:
                 continue
+            if re.fullmatch(r"\|(?: *:?-+:? *\|)+", line.rstrip()):
+                check_table(source.relative_to(ROOT), lines, number)
             for raw in re.findall(r"\]\(([^ )]+)\)", line):
                 link = urlsplit(raw)
                 if link.scheme in ("https", "http", "mailto"):

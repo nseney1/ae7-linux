@@ -22,9 +22,11 @@ def build(root):
     original, entry, _ = main.read_text().partition("pub fn main() -> u8 {")
     if not entry:
         raise ValueError("review the program entry point")
-    main.write_text(original + (ROOT / "tests/analysis_workers.blood.in").read_text())
+    main.write_text(original + (ROOT / "tests/batches.blood.in").read_text()
+                    + (ROOT / "tests/analysis_workers.blood.in").read_text())
     manifest = (ROOT / "package.blood").read_text()
     for before, after in ((".Random]", ".Random, .Scheduler]"),
+                          ('"getuid"]', '"getuid", "clock_gettime"]'),
                           ('libs: ["asound"]', "libs: []")):
         if manifest.count(before) != 1:
             raise ValueError("review the disposable worker trial manifest")
@@ -32,7 +34,7 @@ def build(root):
     (root / "package.blood").write_text(manifest)
     binary = root / "trial"
     subprocess.run(["blood", "build", "--offline", "-o", binary],
-                   cwd=root, check=True, timeout=150,
+                   cwd=root, check=True, timeout=150, stdout=subprocess.PIPE,
                    env=dict(os.environ, BLOOD_CPU="generic", BLOOD_CC="clang-19", BLOOD_OFFLINE="1"))
     info = subprocess.check_output(["readelf", "-W", "--dyn-syms", "-d", binary],
                                    timeout=5, text=True)

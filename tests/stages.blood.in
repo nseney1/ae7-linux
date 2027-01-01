@@ -1,0 +1,68 @@
+// Test-only, fixed wide-word sources. Time the reader before comparing
+// every word against the generated pattern. Never open a stream.
+@derive(std.Json)
+struct ReadTiming {
+    chunks: u64 = 0
+    staged_words: u64 = 0
+    verified: u64 = 0
+    peak: u64 = 0
+    reader_ns: i64 = 0
+    input_ns: i64 = 0
+    scan_ns: i64 = 0
+    convert_ns: i64 = 0
+    append_ns: i64 = 0
+}
+
+priv fn read_timing(args: [str]) -> str needs { std.sys.Fs, Interrupt, BatchClock } fails { Error } {
+    if args.len() != 4 || (args[1] != "24" && args[1] != "32") ||
+       (args[3] != "rails" && args[3] != "zero") {
+        fail Error { message: "invalid reader trial" }
+    }
+    let format = if args[1] == "24" { "S24_IN32_LE" } else { "S32_LE" }
+    let frames = std.num.parse_u64(args[2]) ?? 0
+    if frames == 0 || frames > 960000 || "$frames" != args[2] {
+        fail Error { message: "invalid reader trial" }
+    }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let timing = ReadTiming {}
+    check_cancel(token.fd)?
+    let start = batch_ns(3)?
+    // Match the native initial preview's absent per-chunk signal fd.
+    // All arms check this private comparison at the same boundaries.
+    let snapshot = match args[0] {
+        "plain" => selected_material("source", format, args[2], 96000)?,
+        "combined" => combined_read(mut timing, "source", format, frames, Program {}, .None)?,
+        "split" => split_read(mut timing, "source", format, frames, Program {}, .None)?,
+        _ => fail Error { message: "invalid reader trial" }
+    }
+    timing.reader_ns = batch_ns(3)?-start
+    check_cancel(token.fd)?
+    if snapshot.frames != frames || snapshot.source_format != format ||
+       snapshot.wide.len() != frames*2 || snapshot.narrow.len() != 0 {
+        fail Error { message: "snapshot extent" }
+    }
+    let factor: i64 = if format == "S24_IN32_LE" { 256 } else { 1 }
+    let values = [-8388608i64, 8388607, -1, 0]
+    for i in 0..snapshot.wide.len() {
+        if i%8192 == 0 { check_cancel(token.fd)? }
+        let want = if args[3] == "zero" { 0 } else { values[i%4]*factor }
+        if snapshot.wide[i].to_i64() != want { fail Error { message: "snapshot mismatch" } }
+    }
+    timing.verified = snapshot.wide.len()
+    timing.peak = snapshot.peak
+    let line = std.json.encode(timing)
+    line.push("\n")
+    check_cancel(token.fd)?
+    line
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt, BatchClock } {
+        let line = read_timing(std.os.args()) catch {
+            Error { message } => { std.sys.Stdio.eprintln(message); return 1 }
+        }
+        let .Ok(_) = try std.sys.Stdio.write_out(line) else { return 1 }
+        0
+    }
+}

@@ -1,0 +1,61 @@
+// This plan exists only in the executable linked to both sound doubles.
+// Only the generated stereo source can reach the empty or identity graph.
+@derive(std.Eq)
+struct DryBinding {
+    graph: str
+    stamp: std.sys.Stat
+    description: str
+    bits: i32
+}
+
+priv fn read_dry_graph(source: Program, plan: ProbePlan)
+    -> DryBinding needs { std.sys.Fs } fails { Error } {
+    let name = "${source.path}.plan"
+    try {
+        let st = std.sys.Fs.stat(name)?
+        if st.kind != .File || st.len == 0 || st.len > 1024 {
+            fail Error { message: "invalid fixture plan file" }
+        }
+        let file = std.sys.Fs.open(name, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move file)?
+        if std.sys.Fs.stat_fd(file)? != st { fail Error { message: "stale fixture plan" } }
+        let graph = std.sys.Fs.read_exact_at(file, 0, st.len)?.to_str()?
+        if std.sys.Fs.stat_fd(file)? != st || std.sys.Fs.stat(name)? != st {
+            fail Error { message: "stale fixture plan" }
+        }
+        let spec = parse_fixture(graph, "linked-playback")?
+        if spec.rate_hz != plan.rate.to_u64() || spec.format != source.source_format ||
+           spec.frames != source.frames || source.carrier.is_some() || plan.channels != 2 ||
+           plan.streams.len() != 1 || plan.streams[0].capture {
+            fail Error { message: "fixture plan mismatch" }
+        }
+        let kind = if spec.nodes.is_empty() { "empty" } else { "bypass" }
+        let bits: i32 = match spec.format {
+            "S16_LE" => 16, "S24_IN32_LE" => 24, "S32_LE" => 32,
+            _ => fail Error { message: "fixture plan mismatch" }
+        }
+        let description = "Fixture only, linked-playback, $kind, aligned, FL,FR, $bits bits, no gain\n"
+        DryBinding { graph, stamp: st, description, bits }
+    } catch {
+        std.sys.IoError { .. } => fail Error { message: "cannot read fixture plan" },
+        std.Malformed { .. } => fail Error { message: "invalid fixture plan text" },
+        _ => ?
+    }
+}
+
+priv fn verify_dry_graph(binding: DryBinding, source: Program, plan: ProbePlan)
+    needs { std.sys.Fs } fails { Error } {
+    let actual = read_dry_graph(source, plan) catch {
+        Error { .. } => fail Error { message: "stale fixture plan" }
+    }
+    if actual != binding { fail Error { message: "stale fixture plan" } }
+}
+
+priv fn dry_layout(binding: DryBinding, layout: Layout) fails { Error } {
+    if layout.positions.len() != 2 || layout.positions[0] != 3 || layout.positions[1] != 4 {
+        fail Error { message: "fixture requires FL,FR" }
+    }
+    if layout.subformat != 0 || layout.bits != binding.bits {
+        fail Error { message: "fixture precision mismatch" }
+    }
+}

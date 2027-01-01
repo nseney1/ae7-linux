@@ -22,6 +22,11 @@ def build(root, name):
     if not entry:
         raise ValueError("review the program entry point")
     body = (ROOT / f"tests/{name}.blood.in").read_text()
+    if name == "stages":
+        from reader_build import reader
+        source = (root / "src/samples.blood").read_text()
+        body = (prefix("batches", "@derive(std.Json)") + reader(source, False)
+                + reader(source, True) + body)
     if name == "dynamics":
         body = (ROOT / "tests/lookahead.blood.in").read_text() + body
     if name == "restoration":
@@ -52,6 +57,8 @@ def build(root, name):
                 + (ROOT / "tests/chain.blood.in").read_text() + body)
     main.write_text(original + body)
     manifest = (ROOT / "package.blood").read_text()
+    if name == "stages":
+        manifest = manifest.replace('"getuid"]', '"getuid", "clock_gettime"]')
     (root / "package.blood").write_text(manifest.replace('libs: ["asound"]', 'libs: []'))
     binary = root / name
     subprocess.run(["blood", "build", "--offline", "-o", binary], cwd=root,

@@ -196,7 +196,7 @@ int snd_ctl_close(void *ctl) {
     for (unsigned i = 0; i < COUNT(handles); i++)
         writable |= handles[i].fd && handles[i].writable;
     int result = original(ctl);
-    return writable && scenario("close-after-failure") ? -EIO : result;
+    return writable && (scenario("close-after-failure") || scenario("period-cleanup")) ? -EIO : result;
 }
 
 static bool level_case(void) {
@@ -326,7 +326,8 @@ static int sound_open(const char *path, int flags) {
     if (scenario("reference-return")) controls[CENTER].values[0] = 99;
     if (scenario("reference-muted")) controls[MUTE].values[1] = 0;
     if (scenario("reference-unequal")) controls[FRONT_SWITCH].values[1] = 0;
-    if (scenario("stereo-map") || scenario("swapped-map")) {
+    if (scenario("stereo-map") || scenario("swapped-map") ||
+        (getenv("AE7_FIXTURE_DRY") && !scenario("dry-no-map"))) {
         controls[PLAY_MAP].values[0] = scenario("swapped-map") ? 4 : 3;
         controls[PLAY_MAP].values[1] = scenario("swapped-map") ? 3 : 4;
     }
@@ -426,27 +427,29 @@ int open(const char *path, int flags, ...) {
 int open64(const char *, int, ...) __attribute__((alias("open")));
 int __open_2(const char *path, int flags) { return open(path, flags); }
 
-// Simulate an inconsistent second read without changing any file metadata.
-// Only the fixture source's last right sample differs, including the bit
-// outside a signed 24-bit value that would vanish in a wrapping left shift.
+// Simulate inconsistent bytes on review or after negotiation. Only the
+// synthetic file's final right sample or plan whitespace differs. The
+// reviewed sign-extension fault would vanish in a wrapping left shift.
 ssize_t pread(int fd, void *buf, size_t len, off_t offset) {
     static ssize_t (*read_at)(int, void *, size_t, off_t);
     if (!read_at) read_at = dlsym(RTLD_NEXT, "pread");
     assert(read_at);
     ssize_t n = read_at(fd, buf, len, offset);
-    if (n <= 0 || !(scenario("program-edit16") || scenario("program-edit32") ||
+    bool graph = scenario("after-graph");
+    bool late = (graph || scenario("after-body")) && getenv("AE7_CONFIGURED");
+    if (n <= 0 || !(late || scenario("program-edit16") || scenario("program-edit32") ||
                     scenario("program-s24-alias"))) return n;
     char path[PATH_MAX];
     struct stat original, current;
-    assert(snprintf(path, sizeof path, "%s/edited.raw", getenv("AE7_ROOT")) < PATH_MAX);
+    assert(snprintf(path, sizeof path, "%s/edited.raw%s", getenv("AE7_ROOT"), graph ? ".plan" : "") < PATH_MAX);
     if (stat(path, &original) || fstat(fd, &current) ||
         current.st_dev != original.st_dev || current.st_ino != original.st_ino) return n;
     static unsigned pass;
     if (!offset) ++pass;
     off_t target = current.st_size - (scenario("program-edit16") ? 2 :
-                                      scenario("program-edit32") ? 4 : 1);
-    if (pass == 2 && offset <= target && target - offset < n)
-        ((unsigned char *)buf)[target - offset] ^= 1;
+                                      scenario("program-edit32") || scenario("after-body") ? 4 : 1);
+    if ((late || pass == 2) && offset <= target && target - offset < n)
+        ((unsigned char *)buf)[target - offset] ^= graph ? 3 : 1; // LF to TAB or one low bit
     return n;
 }
 

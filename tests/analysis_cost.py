@@ -24,12 +24,15 @@ CASES = {"startup": (0, 0, 0, 0), "one": (44100, 16, 1, 1),
          "silence": (96000, 32, 960000, 0), "full": (96000, 32, 960000, 1)}
 
 
-def measure(root, source, binary, args, expected, *, timeout=5):
+def measure(root, source, binary, args, expected, *, timeout=5, error=b"", fault=""):
     """Time only the process. Collect CPU for all child threads and Linux VmHWM."""
     profile = root / "profile"
     profile.write_bytes(b"")
     env = dict(LD_PRELOAD=str(BUILD / "pcm.so"), AE7_CASE="", AE7_PROFILE="profile",
                AE7_PCM_LOG="streams", ALSA_CONFIG_PATH="/no/system/config")
+    if fault:
+        env["LD_PRELOAD"] += ":" + str(BUILD / "analysis_io.so")
+        env["ANALYSIS_FAULT"] = fault
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
     result = subprocess.run([binary, *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
@@ -38,7 +41,8 @@ def measure(root, source, binary, args, expected, *, timeout=5):
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     if (root / "source").read_bytes() != source:
         raise ValueError("source bytes changed")
-    if result.returncode or result.stderr or (expected is not None and result.stdout != expected):
+    if (result.returncode != int(bool(error)) or result.stderr != error or
+            (expected is not None and result.stdout != expected)):
         raise ValueError("unexpected command result")
     fields = list(map(int, profile.read_bytes().split()))
     if len(fields) != 7 or fields[0] <= 0 or any(fields[1:]) or (root / "streams").exists():

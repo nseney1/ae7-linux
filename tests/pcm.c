@@ -13,7 +13,7 @@
 // outside the timed sample calls. No production hooks or timing thresholds.
 static const char *profile, *test_case;
 static int measuring, isolated_slot, cpu_audit, period_io, echo_taps, sparse_taps;
-static int trial, invalidated, guard_fd = -1;
+static int trial, dry_input, invalidated, guard_fd = -1;
 static int16_t stimulus[48000][2];
 static uint64_t poll_calls, poll_events;
 static uint64_t configured, first_io, last_io, sample_cpu, sample_calls;
@@ -25,6 +25,7 @@ __attribute__((constructor)) static void enable_measurements(void) {
     period_io = cpu_audit && !strcmp(quantum, "period");
     test_case = getenv("AE7_CASE");
     trial = test_case && !strncmp(test_case, "period-", 7);
+    dry_input = getenv("AE7_FIXTURE_DRY") != NULL;
     measuring = test_case && !strncmp(test_case, "marker", 6);
     if (measuring) {
         if (!strcmp(test_case, "marker-echo-183")) echo_taps = 183;
@@ -126,7 +127,7 @@ static const char *label(snd_pcm_stream_t direction) {
 
 // Real eventfds exercise poll(2). The clock-* cases replace monotonic time
 // only after descriptor setup so no assertion depends on host scheduling.
-static int scripted, draining;
+static int scripted, draining, permission_expired;
 #define NS_PER_MS UINT64_C(1000000)
 #define NS_PER_SECOND UINT64_C(1000000000)
 static uint64_t elapsed;  // monotonic nanoseconds
@@ -140,7 +141,9 @@ int clock_gettime(clockid_t id, struct timespec *time) {
     }
     static int (*original)(clockid_t, struct timespec *);
     if (!original) original = dlsym(RTLD_NEXT, "clock_gettime");
-    return original(id, time);
+    int rc = original(id, time);
+    if (!rc && permission_expired && id == CLOCK_MONOTONIC) time->tv_sec += 15;
+    return rc;
 }
 
 static int simulate_wait(struct pollfd *fds, nfds_t count, uint64_t timeout, int precise) {
@@ -190,8 +193,14 @@ static int simulate_wait(struct pollfd *fds, nfds_t count, uint64_t timeout, int
 }
 
 int poll(struct pollfd *fds, nfds_t count, int timeout) {
-    // Remember the duplex guard. Inject an event only if it is monitored.
-    if (trial && count == 4 && !invalidated) guard_fd = fds[1].fd;
+    // The one-shot terminal review precedes any stream descriptors.
+    if (dry_input && count == 2 && timeout == 2000) {
+        int rc = syscall(SYS_poll, fds, count, timeout);
+        if (rc > 0 && scenario("period-expire-review")) permission_expired = 1;
+        return rc;
+    }
+    // Remember the playback or duplex guard only when monitored.
+    if (trial && count == (dry_input ? 3u : 4u) && !invalidated) guard_fd = fds[1].fd;
     if (invalidated && guard_fd >= 0) {
         for (nfds_t i = 0; i < count; ++i) {
             if (fds[i].fd != guard_fd) continue;
@@ -252,6 +261,7 @@ int snd_pcm_poll_descriptors_revents(snd_pcm_t *pcm, struct pollfd *fds, unsigne
     }
     if (!*events) return 0;
     if (trial && scenario("period-ready") && s->direction == SND_PCM_STREAM_PLAYBACK) raise(SIGINT);
+    if (scenario("period-expire-ready")) permission_expired = 1;
     if (!s->observed++ && (scenario("multi-descriptor") || scenario("interrupt-once") || scenario("drain-setup")))
         record("observed readiness %s\n", label(s->direction));
     if (scenario("revents-error")) return -EIO;
@@ -301,7 +311,8 @@ int snd_pcm_close(snd_pcm_t *pcm) {
     free(pcm);
     active = NULL;
     stream_info = NULL;
-    return scenario("bad-close") || scenario("reject-close") || scenario("multiple-errors") ? -EIO : 0;
+    return scenario("bad-close") || scenario("reject-close") || scenario("multiple-errors") ||
+           scenario("period-cleanup") ? -EIO : 0;
 }
 
 snd_pcm_type_t snd_pcm_type(snd_pcm_t *pcm) {
@@ -402,6 +413,7 @@ int snd_pcm_hw_params(snd_pcm_t *pcm, snd_pcm_hw_params_t *p) {
         return -ENOMEM;
     active->applied = 1;
     if (scenario("cancel-config")) raise(SIGINT);
+    if (scenario("period-expire-config")) permission_expired = 1;
     if (getenv("AE7_CASE") && !strncmp(getenv("AE7_CASE"), "after-", 6))
         assert(!setenv("AE7_CONFIGURED", "yes", 1));
     record("params %u %s %u\n", active->rate, snd_pcm_format_name(active->format), active->channels);
@@ -586,7 +598,7 @@ static long accept_samples(snd_pcm_t *pcm, const void *data, unsigned long count
         s->frames += n;
         return n;
     }
-    if (scenario("program") || isolated_slot) {
+    if (scenario("program") || isolated_slot || dry_input) {
         s->frames += n;
         return n;
     }
@@ -722,9 +734,10 @@ static long observed(snd_pcm_t *pcm, unsigned long requested, long rc) {
     record("io %s %lu %ld\n", label(s->direction), requested, rc);
     if (s->direction == SND_PCM_STREAM_PLAYBACK) {
         int late = s->frames >= s->buffer + s->period;
+        if (scenario("period-expire-write") && rc > 0) permission_expired = 1;
         if (scenario("period-guard") || (late && scenario("period-queued-guard"))) invalidated = 1;
         if ((late && scenario("period-queued")) || scenario("period-write") || scenario("period-empty") ||
-            (scenario("period-partial") && rc > 0) ||
+            ((scenario("period-partial") || scenario("period-cleanup")) && rc > 0) ||
             (scenario("period-final") && s->frames == s->rate)) raise(SIGINT);
     } else if (scenario("period-read")) raise(SIGINT);
     return rc;
@@ -772,7 +785,7 @@ int snd_pcm_drain(snd_pcm_t *pcm) {
         record("isolated slot frames=%u\n", s->frames);
         return 0;
     }
-    if (scenario("program")) {
+    if (scenario("program") || dry_input) {
         record("program frames=%u\n", s->frames);
         return 0;
     }
@@ -795,6 +808,7 @@ snd_pcm_state_t snd_pcm_state(snd_pcm_t *pcm) {
     struct stream *s = (struct stream *)pcm;
     if (trial) {
         record("state\n");
+        if (scenario("period-expire-drain")) permission_expired = 1;
         if (scenario("period-state") || (s->drain_pending && scenario("period-pending"))) raise(SIGINT);
     }
     if (scenario("poll-xrun")) return SND_PCM_STATE_XRUN;
@@ -818,5 +832,5 @@ int snd_pcm_drop(snd_pcm_t *pcm) {
         FILE *racer = fopen(dest, "wx");
         assert(racer && fputs("racing writer", racer) >= 0 && !fclose(racer));
     }
-    return scenario("multiple-errors") ? -EIO : 0;
+    return scenario("multiple-errors") || scenario("period-cleanup") ? -EIO : 0;
 }

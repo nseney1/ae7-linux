@@ -1,0 +1,119 @@
+// Device-free scheduling experiment. On x86-64 Linux the timespec fields
+// are signed 64-bit seconds and nanoseconds. Only the owner reads clocks.
+extern service BatchClock {
+    fn get(id: i32, @ptr mut time: [i64]) -> i32 fails { std.os.Errno } = "clock_gettime"
+}
+
+priv fn batch_ns(id: i32) -> i64 needs { BatchClock } fails { Error } {
+    let parts: [i64; 2] = [0, 0]
+    let .Ok(_) = try BatchClock.get(id, mut parts) else { fail Error { message: "batch clock failed" } }
+    parts[0]*1000000000+parts[1]
+}
+
+@derive(std.Json)
+struct Batch {
+    pattern: str
+    limit: u64
+    fallback: bool
+    marks: Vec<u64> = []
+    guards: Vec<u64> = []
+    turns_ns: Vec<i64> = []
+    process_ns: i64 = 0
+    owner_ns: i64 = 0
+    other_ns: i64 = 0
+    qualified: bool = false
+}
+
+priv fn batch_mark(reference: [i16], captured: [i16], job: u64) -> u64 {
+    // Rotate each triple. A completion-order reduction must not suffice.
+    let origin = 4800+12000*((job+job/3)%3)
+    let lag = trial_lag(reference, captured, origin)
+    job*8192+lag
+}
+
+priv fn batch_marks(reference: [i16], captured: [i16], base: u64, count: u64, limit: u64)
+    -> Vec<u64> needs { std.tasks.Tasks } {
+    if limit == 1 {
+        let rows = Vec.with_capacity<u64>(count)
+        for j in 0..count { rows.push(batch_mark(reference, captured, base+j)) }
+        return rows
+    }
+    std.tasks.for_n_bounded<u64>(count, limit) { j =>
+        batch_mark(reference, captured, base+j)
+    }
+}
+
+priv fn batch_trial(args: [str]) -> str needs { Interrupt, BatchClock, std.tasks.Tasks } fails { Error } {
+    if args.len() != 4 { fail Error { message: "invalid batch" } }
+    let requested: u64 = match args[1] {
+        "serial" | "1" | "0" => 1, "2" => 2, "4" => 4,
+        _ => fail Error { message: "invalid batch" }
+    }
+    let sets = std.num.parse_u64(args[2]) ?? 0
+    let name = args[3]
+    if sets < 1 || sets > 32 || "$sets" != args[2] ||
+       (name != "sparse" && name != "dense" && name != "skew" &&
+        name != "failed" && name != "changed") { fail Error { message: "invalid batch" } }
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let result = Batch { pattern: name.clone(), limit: requested, fallback: requested == 1 && args[1] != "serial" }
+    let signal = stimulus(0)
+    let observed = Vec.filled<i16>(48000, 0)
+    let lags = [0u64, 96, 4800]
+    for k in 0..3 {
+        let origin = 4800+k*12000
+        if name == "dense" || (name == "skew" && k == 0) {
+            for i in 0..5311 { observed[origin+7+i] = if i%2 == 0 { 1 } else { -1 } }
+        }
+        if name != "failed" || k != 2 {
+            for j in 0..511 {
+                observed[origin+7+lags[k]+j] = signal.narrow[(origin+j)*2]
+            }
+        }
+    }
+    let frozen = observed.clone()
+    let total = 3*sets
+    let start_owner = batch_ns(3)?
+    let start_process = batch_ns(2)?
+    let base: u64 = 0
+    while base < total {
+        let size = std.num.min(4, total-base)
+        let start = batch_ns(1)?
+        check_cancel(token.fd)?
+        result.guards.push(base)
+        // Scope exit joins the whole group. No worker can access a file,
+        // cancellation fd, output, mutable stream or the next group.
+        let marks = batch_marks(signal.narrow, frozen, base, size, requested)
+        check_cancel(token.fd)?
+        result.guards.push(base+size)
+        if marks.len() != size { fail Error { message: "batch incomplete" } }
+        for i in 0..size {
+            let mark = marks[i]
+            if mark/8192 != base+i || mark%8192 > 4800 { fail Error { message: "marker failed" } }
+            result.marks.push(mark)
+        }
+        base = base+size
+        result.turns_ns.push(batch_ns(1)?-start)
+    }
+    result.process_ns = batch_ns(2)?-start_process
+    result.owner_ns = batch_ns(3)?-start_owner
+    result.other_ns = result.process_ns-result.owner_ns
+    // Last frame is deliberately outside the estimator's search range.
+    if name == "changed" { observed[47999] = 1 }
+    if observed != frozen { fail Error { message: "batch changed" } }
+    let text = std.json.encode(result)
+    text.push("\n")
+    check_cancel(token.fd)?
+    text
+}
+
+priv fn batch_main(args: [str]) -> u8 needs { std.sys.Stdio, Interrupt, BatchClock, std.tasks.Tasks } {
+    let output = batch_trial(args) catch {
+        Error { message } => { std.sys.Stdio.eprintln(message); return 1 }
+    }
+    let .Ok(_) = try std.sys.Stdio.write_out(output) else {
+        std.sys.Stdio.eprintln("output failed")
+        return 1
+    }
+    0
+}

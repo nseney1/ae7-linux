@@ -36,6 +36,16 @@ The staged tree for `554b987` passed 451 Python and three Blood tests with zero 
 
 The staged check for `08d7f68` passed 457 Python and three Blood tests with zero lint findings, adapter and both package suites in 291.17 seconds. The [adaptive echo experiment](echo.md) adds two 300-pair comparisons, the blocked-summary failure and the revised damage measures. Updating through overlap changed wanted content. A clipped signal could show higher residual error after subtraction. No speech or microphone measurement follows.
 
+## Work after the validation merge
+
+[Pull request 4](https://github.com/nseney1/ae7-linux/pull/4) merged `50563806da77258f90ce48ab7e534bb1534bc3bd` into `dev` at `d1e6494044e32c27b1e5058b50d4f9b7d1de5e4c` on 2027-01-01 UTC. Both trees were `d0eee621588d39f823ac66dd561c5fe629ce931d`. The staged verification passed 463 Python and three Blood tests with zero lint findings in 273.19 seconds. GitHub listed no hosted checks.
+
+The [bounded marker comparison](batches.md) covered 360 measured pairs, exact order, fallback, guard checks and aggregate CPU. The outer sandbox refused process tracing. A device-free private namespace showed additional runtime threads even with a small active job count. Neither worker limit met the cost gates.
+
+At `5e4b930` the worker changes passed 469 Python and three Blood tests, zero lint findings, the adapter and both package suites in 313.31 seconds. The [snapshot study](snapshot.md) records 3720 pairs, including a repeat on 18 workloads and failures at opposite ends of the same ten-second file. Both reader candidates stay outside the product.
+
+The staged reader comparison at `0abf619` passed 473 Python tests and three Blood tests, zero lint findings, the adapter and both package suites in 342.27 seconds. The next [dry plan trial](dry-review.md) checks authorization and recovery through linked fixtures. The first changed plan was accepted. Both early and late changes now stop the trial, with separate comparisons of startup and delivery costs. The dry plan at `d4ac0ec` passed 484 Python and three Blood tests including the adapter and both package suites with zero lint findings in 388.11 seconds. A further [challenge and expiry test](dry-review.md#fresh-confirmation) records the earlier static reply and privacy failures, guard timing and exact accepted prefixes.
+
 ## Offline analysis
 
 The checkout was clean on `main` at `d7a00784384ef3aaf0ce1d065139ca5f225c407c`. Work continued locally on `feature/offline-audio-quality` at that base. The [progress digest command](../progress.md#inputs-and-offline-verification) gave `68b801b22da3690c94125b821a21f8be1e413842a4cdb5f514e71d54c4d28520` before edits and `0dde77b411b8abef5d2790a99b9aed16b189abb720d215f135ee45c24afdc879` at the first offline checkpoint. It includes untracked implementation inputs. Other guides and local Aegis configuration are outside its scope. The narrower [review-time command](../handoff.md#read-and-verify) gave `d27cdd0588c31045269bc61bb4895a553c8f21bb4a335e5d63ea2937eb89f4a2` before edits. The original P0 still hashes to `9ed1a0231437d3f2cb646d8eec9426741e5c58fd8d59634a545ed8115af4280d`. The review at `e3b6c7a` depended on additional files. The implemented native checkpoint was `8958166` with later corpus changes in `tools/corpus.py` and `tests/test_corpus.py`.

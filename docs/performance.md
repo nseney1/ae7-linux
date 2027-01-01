@@ -56,6 +56,10 @@ On 2027-01-01 UTC two 300-pair runs compared aggregate reports for fixed synthet
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.
 
+## Review and startup
+
+On 2027-01-01 UTC a linked test checked the generated dry plan and every sample after simulated configuration. Across 30 pairs with ten seconds of 96 kHz 24-bit stereo, this added 1.184 ms of median paired CPU. Median preparation CPU from configuration to the first attempted write rose from 0.283 to 3.703 ms. Maximum process peak memory went from 11508 to 11548 KiB. Both sides accepted identical bytes on 29768 attempted writes. See `docs/specs/audio-quality/dry-review.md` in the checkout for all 270 pairs including cancellation and failed close. File access after negotiation can stall. No live change or bounded startup time follows from this test.
+
 ## File analysis cost
 
 On 2027-01-01 UTC the serial analyzer `716196a7942e0a3c1c3ece664708ddb3ff7d3e0522abfd1ffe527095b430cce8` ran against validation control `9dc1c262f20e8ab191133d0b02b063502a53c5d9298d187fe3ec3d74a79f37fd`. Both use Blood 0.0.29, Clang 19.1.1, generic x86-64 and the same snapshot reader, size, bytes and cancellation checks. The control reports only the frame count and existing transfer-scale peak. The difference includes executable startup and output formatting. The prior CLI has no analyzer timing.

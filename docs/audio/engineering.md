@@ -14,6 +14,8 @@ At 96 kHz a 32-frame period spans about 0.33 ms. A fixed 1 ms pause could outlas
 
 Keep rate, source, gain, processing and load fixed. Test the larger buffer first. Require every trial to complete without XRUNs or lost frames before considering smaller settings. A successfully configured device and an offline simulation give no measured physical latency.
 
+In a [linked dry-plan experiment](../performance.md#review-and-startup), checking every sample and the graph again after configuration caught changes that the peak could not reveal. The extra read also held a simulated stream open while the filesystem responded. A bounded number of reads gives no upper bound on storage latency. The experiment stays separate from the installed CLI.
+
 ## Workers
 
 In the project’s January 2027 fixture experiment the same analysis ran serially or through a task pool on synthetic markers with long silent gaps. One set of three markers ran slower with the pool. A batch of 32 sets finished sooner with the pool but consumed more aggregate CPU. The project performance report includes the paired results. These observations include startup, scheduling and shutdown. They do not predict an audio deadline on another machine.

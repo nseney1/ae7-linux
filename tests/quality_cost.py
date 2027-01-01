@@ -113,7 +113,9 @@ def peaks(root, runs):
                 source_sha256=hashlib.sha256(raw).hexdigest(), frames=8193, format="S32_LE", workloads=rows)
 
 
-class Timed(period.Period):
+class TimedInvoke:
+    """Time a single linked-fixture invocation including the pseudo-terminal."""
+
     def invoke(self, *args):
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         start = time.perf_counter_ns()
@@ -129,6 +131,8 @@ class Timed(period.Period):
                             involuntary=after.ru_nivcsw - before.ru_nivcsw)
         return result
 
+
+class Timed(TimedInvoke, period.Period):
     def profile(self, binary, case, reference, calls, settings=(48000, "S16_LE", 43, 129)):
         # AE7_PROFILE bypasses observed(), so this separate pass has no
         # attempt log and cannot stand in for the cancellation tests.
@@ -207,17 +211,23 @@ class Timed(period.Period):
 
 
 @contextmanager
+def build_messages():
+    # The linked builder inherits stdout. Keep its progress out of JSON.
+    output = os.dup(1)
+    try:
+        os.dup2(2, 1)
+        yield
+    finally:
+        os.dup2(output, 1)
+        os.close(output)
+
+
+@contextmanager
 def duplex_fixture():
     p = Timed()
     try:
-        # The linked builder inherits stdout. Keep its progress out of JSON.
-        output = os.dup(1)
-        try:
-            os.dup2(2, 1)
+        with build_messages():
             period.Period.setUpClass()
-        finally:
-            os.dup2(output, 1)
-            os.close(output)
         p.setUp()
         yield p
     finally:

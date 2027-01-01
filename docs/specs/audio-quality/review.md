@@ -26,6 +26,8 @@ The [bounded worker trial](batches.md) checks guard positions and owner and proc
 
 The [snapshot trial](snapshot.md) compared the same consumer on success and failure. Lower median CPU for a valid preview was consistent with a higher maximum peak RSS on the first invalid word. Keep both negative controls and the failed duplex tail check.
 
+A peak and a semantic comparison both missed changes in the [dry review cases](dry-review.md). Require the exact binding. The new checks run before simulated transfer and preserve primary and cleanup failures. Time waiting on the filesystem after negotiation remains unbounded.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.

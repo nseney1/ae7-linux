@@ -13,7 +13,7 @@
 // outside the timed sample calls. No production hooks or timing thresholds.
 static const char *profile, *test_case;
 static int measuring, isolated_slot, cpu_audit, period_io, echo_taps, sparse_taps;
-static int trial, invalidated, guard_fd = -1;
+static int trial, dry_input, invalidated, guard_fd = -1;
 static int16_t stimulus[48000][2];
 static uint64_t poll_calls, poll_events;
 static uint64_t configured, first_io, last_io, sample_cpu, sample_calls;
@@ -25,6 +25,7 @@ __attribute__((constructor)) static void enable_measurements(void) {
     period_io = cpu_audit && !strcmp(quantum, "period");
     test_case = getenv("AE7_CASE");
     trial = test_case && !strncmp(test_case, "period-", 7);
+    dry_input = getenv("AE7_FIXTURE_DRY") != NULL;
     measuring = test_case && !strncmp(test_case, "marker", 6);
     if (measuring) {
         if (!strcmp(test_case, "marker-echo-183")) echo_taps = 183;
@@ -190,8 +191,8 @@ static int simulate_wait(struct pollfd *fds, nfds_t count, uint64_t timeout, int
 }
 
 int poll(struct pollfd *fds, nfds_t count, int timeout) {
-    // Remember the duplex guard. Inject an event only if it is monitored.
-    if (trial && count == 4 && !invalidated) guard_fd = fds[1].fd;
+    // Remember the playback or duplex guard only when monitored.
+    if (trial && count == (dry_input ? 3u : 4u) && !invalidated) guard_fd = fds[1].fd;
     if (invalidated && guard_fd >= 0) {
         for (nfds_t i = 0; i < count; ++i) {
             if (fds[i].fd != guard_fd) continue;
@@ -301,7 +302,8 @@ int snd_pcm_close(snd_pcm_t *pcm) {
     free(pcm);
     active = NULL;
     stream_info = NULL;
-    return scenario("bad-close") || scenario("reject-close") || scenario("multiple-errors") ? -EIO : 0;
+    return scenario("bad-close") || scenario("reject-close") || scenario("multiple-errors") ||
+           scenario("period-cleanup") ? -EIO : 0;
 }
 
 snd_pcm_type_t snd_pcm_type(snd_pcm_t *pcm) {
@@ -586,7 +588,7 @@ static long accept_samples(snd_pcm_t *pcm, const void *data, unsigned long count
         s->frames += n;
         return n;
     }
-    if (scenario("program") || isolated_slot) {
+    if (scenario("program") || isolated_slot || dry_input) {
         s->frames += n;
         return n;
     }
@@ -724,7 +726,7 @@ static long observed(snd_pcm_t *pcm, unsigned long requested, long rc) {
         int late = s->frames >= s->buffer + s->period;
         if (scenario("period-guard") || (late && scenario("period-queued-guard"))) invalidated = 1;
         if ((late && scenario("period-queued")) || scenario("period-write") || scenario("period-empty") ||
-            (scenario("period-partial") && rc > 0) ||
+            ((scenario("period-partial") || scenario("period-cleanup")) && rc > 0) ||
             (scenario("period-final") && s->frames == s->rate)) raise(SIGINT);
     } else if (scenario("period-read")) raise(SIGINT);
     return rc;
@@ -772,7 +774,7 @@ int snd_pcm_drain(snd_pcm_t *pcm) {
         record("isolated slot frames=%u\n", s->frames);
         return 0;
     }
-    if (scenario("program")) {
+    if (scenario("program") || dry_input) {
         record("program frames=%u\n", s->frames);
         return 0;
     }
@@ -818,5 +820,5 @@ int snd_pcm_drop(snd_pcm_t *pcm) {
         FILE *racer = fopen(dest, "wx");
         assert(racer && fputs("racing writer", racer) >= 0 && !fclose(racer));
     }
-    return scenario("multiple-errors") ? -EIO : 0;
+    return scenario("multiple-errors") || scenario("period-cleanup") ? -EIO : 0;
 }

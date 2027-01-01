@@ -76,6 +76,8 @@ Two independent read-only reviews compared the draft to the actual source. The f
 
 An additional maintenance check found that removing a shared citation from one guide or changing a quality task could still leave the index green. Public fixture tests reproduced the issue. The updated `check --complete` command checks each guide collection, task and requirement correspondence, prerequisites, cycles and the index coverage of all Q tasks. The first run against the project revealed that Q17 had no entry. `quality-delivery` now links it to the proposed release evidence. This check validates structure. The scientific interpretation still needs review.
 
+An old result could be counted even when the artifact was stale. The checker also accepted an out-of-order record and a symlink in place of a file. Count only current passes toward coverage, check clean state separately and preserve every failure in order. A consistent record alone cannot prove an appended trial was retained. Check a separately frozen digest and expected coverage as well.
+
 ### Pass two on 2027-01-01 UTC
 
 A separate reviewer checked the revised set against the source, human guides, research records and native reviews. The second pass independently confirmed the integer bounds, rational delay, rate grid and 4439 indexing positions. The corrections below were incorporated before handoff.

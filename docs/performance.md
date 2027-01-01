@@ -86,6 +86,12 @@ Across 330 measured pairs against dry and another 330 against the label control,
 
 The per-turn measurements in the source tree at `docs/specs/audio-quality/duplex.md` compare a linked control with a trial that checks the signal and mixer guard before and after each period submission. Both simulated boundaries accept one period at a time. Over 30 pairs per setting, median paired CPU increased by 0.629 to 4.9705 ms per simulated second. The 44100 Hz, 32-frame trial made a median of 6908 polls against 1383 in the control. Its pooled elapsed p99 increased from 9.192 to 15.018 µs. No data turn exceeded the nominal period, but that cannot establish actual deadline slack. This comparison does not choose a device setting or change native transfers.
 
+## Reproducing linked tests
+
+A 2027-01-01 UTC trial based on `879044f` built five simulated programs twice each using the same internal path in independent namespaces. The two full executables in each pair agreed, including symbols. The ordinary test recipe can still embed different temporary paths. See `docs/specs/audio-quality/fixture-builds.md` in the checkout for all names, hashes, controls and measurements.
+
+Across 240 paired duplex trials, limiting requests to one period and rechecking before the other direction increased CPU and both session p99 costs at every rate. At the simulated stop the original accepted 129 playback and 43 capture frames. The trial accepted 43 and zero. Across 810 further pairs on generated files, added checks before a new chunk or plan cost up to 236 extra polls. Three workloads exceeded the CPU limit for these checks. This simulation has no hardware pacing. Actual queue depth, cancellation time and the cost of a blocked read remain unknown.
+
 ## Review and startup
 
 On 2027-01-01 UTC a linked test checked the generated dry plan and every sample after simulated configuration. Across 30 pairs with ten seconds of 96 kHz 24-bit stereo, this added 1.184 ms of median paired CPU. Median preparation CPU from configuration to the first attempted write rose from 0.283 to 3.703 ms. Maximum process peak memory went from 11508 to 11548 KiB. Both sides accepted identical bytes on 29768 attempted writes. See `docs/specs/audio-quality/dry-review.md` in the checkout for all 270 pairs including cancellation and failed close. File access after negotiation can stall. No live change or bounded startup time follows from this test.

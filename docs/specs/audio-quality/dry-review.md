@@ -134,6 +134,8 @@ In all three maximum cases median paired CPU rose. In long24 the median loop CPU
 
 ## Expiry while rechecking files
 
+The later [repeat on matched executables](fixture-builds.md#generated-file-comparisons) retained these frame and error checks. It measured 810 new pairs and found different CPU misses. Keep each result with its original build. A matching file does not establish bounded read latency.
+
 **Trial plan, 2027-01-01 UTC.** An expiry between two checks can leave additional source and plan reads after a simulated stream is configured. Keep the final recheck. Do not accept a cached identity or plan alone. Keep one transfer owner, full source and graph comparisons, exact digital samples, cancellation, ALSA events and cleanup rules. This question concerns work after the first returned read that crosses the permission lifetime. No synchronous filesystem operation has a proven duration.
 
 1. In a linked test only, advance the monotonic clock past the synthetic lifetime during a selected successful `pread` after configuration. Keep the preloaded OS boundary separate from measured builds. Record returned sizes and offsets without storing source bytes. Also inject SIGINT at the same points. Include first, interior and final reads, a short final chunk, plan and no-expiry controls. Use only synthetic generated data and a temporary terminal.

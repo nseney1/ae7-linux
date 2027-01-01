@@ -65,7 +65,8 @@ A passing fixture changes only its own evidence class. Opening a stream, a liste
 7. **Q15.** Separately [account for tracked heap activity](allocations.md). Reconcile sites, reject a substituted profiler target and measure both the analyzer and the observer against matched controls before considering reuse.
 8. **Q15.** Compare [one retained buffer](reuse.md) to the original per-chunk allocations. Require the original short read, partial tail, error, cancellation and carrier behavior. Reconcile the allocation site before timing. Keep the predeclared target and regression limits.
 9. **Q07 and Q15.** Add a [conditional whole-band estimate](response.md) for the actual converter taps. Exercise a narrow negative control first. Measure setup and phase costs separately from the added grid and keep all existing time-domain tests.
-10. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
+10. **Q15–Q17.** [Repeat the linked receiver builds](fixture-builds.md) under two independent roots. Retain debug data and all earlier differences. Require byte equality within each pair before repeating the duplex, binding, consent and expiry measurements.
+11. **Q17.** Repeat the [package comparison](distribution.md) for the final verified revision, after independent builds and both fixture isolation checks where available. Verify the final branch trees. Preserve strict release denials, prior measurements and pending native work.
 
 ## Decisions still open
 

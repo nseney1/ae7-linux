@@ -48,6 +48,8 @@ A peak and a semantic comparison both missed changes in the [dry review cases](d
 
 In the [linked recheck](dry-review.md#expiry-while-rechecking-files), the original fixture could read more data after expiry even though it accepted zero frames. The guarded trial avoids starting another chunk or plan. A three-byte short return still left 32765 bytes to finish the current exact read. Preserve this case and the added polling cost. Neither guard bounds a blocked filesystem operation.
 
+The debug build varied with its temporary directory, even where the code section matched. A [separate repeat](fixture-builds.md) compares every byte at a fixed path in independent namespaces before timing. Keep the ordinary builder's limitation, earlier failed comparisons and each build's costs visible. The repeated guards still increase CPU on selected workloads.
+
 ## Carry forward the native reviews
 
 The [original review](../review.md), [completeness check](../completeness.md), [reader-facing summary](../../audio/evidence.md#review-map) and [indexed findings](../../corpus/reviews.jsonl) retain the original evidence. For a specific issue run `python3 -B tools/corpus.py show reviews-c2`, then inspect its actual paths and task links. The table below identifies the additional quality obligations.

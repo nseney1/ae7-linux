@@ -40,11 +40,25 @@ build/pcm.so: tests/pcm.c | build
 build/analysis_io.so: tests/analysis_io.c | build
 	clang-19 -std=gnu11 -Wall -Wextra -Werror -fPIC -shared $< -o $@
 
-.PHONY: test-analysis
+.PHONY: test-analysis test-quality
 test-analysis: build/ae7 build/analysis_io.so build/pcm.so
 	python3 -B tests/analysis.py
 	python3 -B tests/analysis_trace.py
 	python3 -B tests/analysis_cost.py --test
+
+test-quality: build/version.blood build/sound.so build/analysis_io.so build/pcm.so
+	python3 -B tests/peaks.py
+	python3 -B tests/spectrum.py
+	python3 -B tests/render.py
+	python3 -B tests/resample.py
+	python3 -B tests/loudness.py
+	python3 -B tests/filter.py
+	python3 -B tests/export.py
+	python3 -B tests/dynamics.py
+	python3 -B tests/headphone.py
+	python3 -B tests/spatial.py
+	python3 -B tests/codecs.py
+	python3 -B tests/restoration.py
 
 build/ae7-receiver-test: Makefile package.blood build/version.blood $(wildcard src/*.blood) tests/receiver.blood.in tests/build_receiver.py tests/sound.c tests/pcm.c | build
 	python3 tests/build_receiver.py
@@ -59,7 +73,7 @@ check-docs: build/ae7
 test-corpus:
 	python3 -B tests/test_corpus.py
 
-test: build/ae7 build/sound.so build/pcm.so build/ae7-receiver-test test-corpus check-docs test-analysis
+test: build/ae7 build/sound.so build/pcm.so build/ae7-receiver-test test-corpus check-docs test-analysis test-quality
 	python3 -B tests/test_check_docs.py
 	blood test
 	python3 tests/cli.py

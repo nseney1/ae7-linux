@@ -452,6 +452,7 @@ ssize_t pread(int fd, void *buf, size_t len, off_t offset) {
 
 // Inject filesystem failures only on the newly created fixture recording.
 static int output_fd = -1;
+static int export_dir = -1;
 static bool partly_written;
 
 int openat(int dir, const char *path, int flags, ...) {
@@ -464,14 +465,16 @@ int openat(int dir, const char *path, int flags, ...) {
         assert(rival >= 0 && syscall(SYS_write, rival, "other", 5) == 5 && !syscall(SYS_close, rival));
     }
     int fd = syscall(SYS_openat, dir, path, flags, mode);
-    if (fd >= 0 && (flags & O_CREAT) && (flags & O_EXCL) && !strcmp(path, "take.raw"))
+    if (fd >= 0 && (flags & O_CREAT) && (flags & O_EXCL) && !strcmp(path, "take.raw")) {
         output_fd = fd;
+        if (scenario("export-dir") || scenario("export-dir-full")) export_dir = dir;
+    }
     return fd;
 }
 
 ssize_t write(int fd, const void *data, size_t count) {
     if (fd == output_fd && scenario("rec-interrupt")) raise(SIGINT);
-    if (fd == output_fd && (scenario("rec-full") || scenario("rec-both"))) {
+    if (fd == output_fd && (scenario("rec-full") || scenario("rec-both") || scenario("export-dir-full"))) {
         if (partly_written) return fail(ENOSPC);
         partly_written = true;
         if (count > 7) count = 7;
@@ -493,9 +496,18 @@ int fsync(int fd) {
 }
 
 int close(int fd) {
+    if (fd >= 0 && fd == export_dir) {
+        export_dir = -1;
+        if (syscall(SYS_close, fd)) return -1;
+        return fail(EIO);
+    }
     if (fd == output_fd) {
         output_fd = -1;
         int rc = syscall(SYS_close, fd);
+        if (scenario("export-parent")) {
+            assert(!renameat2(AT_FDCWD, "private-marker", AT_FDCWD, "moved", RENAME_NOREPLACE));
+            assert(!mkdir("private-marker", 0700));
+        }
         if (scenario("rec-close") || scenario("rec-both")) return fail(EIO);
         return rc;
     }

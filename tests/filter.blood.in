@@ -1,0 +1,129 @@
+// Original test arithmetic. Peaking Q convention from Robert Bristow-Johnson,
+// W3C Audio EQ Cookbook, 2021-06-08, section 2. Only f0 = Fs/4, Q = 1 and
+// half amplitude at the center. At this frequency b1 and a1 vanish exactly.
+struct FixedCut {
+    b0: f64
+    b2: f64
+    a2: f64
+}
+
+@derive(std.Json)
+struct FilterResult {
+    left: Vec<f64> = []
+    right: Vec<f64> = []
+    center_hz: Option<f64> = .None
+    radius: f64 = 0.0
+    bound: f64 = 1.0
+    max_state: f64 = 0.0
+    tail_energy: f64 = 0.0
+}
+
+priv fn section(mode: str) -> FixedCut {
+    let a = 0.5f64.sqrt()
+    let d = 1.0 + 0.5 / a
+    let cut = FixedCut { b0: (1.0 + 0.5 * a) / d, b2: (1.0 - 0.5 * a) / d,
+                         a2: (1.0 - 0.5 / a) / d }
+    if mode == "rounded" { cut.a2 = (1.0f64 - 1e-9).to_f32().to_f64() }
+    if mode == "nonfinite" { cut.b0 = std.f64.INFINITY }
+    if mode == "overflow" { cut.b2 = 1e300 }
+    cut
+}
+
+priv fn run_cut(input: [f64], cut: FixedCut, mut output: FilterResult) -> Vec<f64> fails { Error } {
+    if !cut.a2.is_finite() || !cut.b0.is_finite() || !cut.b2.is_finite() || cut.a2 < 0.0 {
+        fail Error { message: "invalid section" }
+    }
+    // Poles are +i sqrt(a2) and -i sqrt(a2). After b0 the even
+    // impulse samples form a geometric sequence, odd samples are zero.
+    output.radius = cut.a2.sqrt()
+    if output.radius > 0.5 { fail Error { message: "insufficient pole margin" } }
+    let states = (cut.b2 - cut.a2 * cut.b0).abs() / (1.0 - cut.a2)
+    output.bound = cut.b0.abs() + states
+    if !output.bound.is_finite() || output.bound > 1.25 { fail Error { message: "excessive bound" } }
+    let result = Vec.with_capacity<f64>(input.len() + 64)
+    let s1 = 0.0
+    let s2 = 0.0
+    for i in 0..(input.len() + 64) {
+        let x = if i < input.len() { input[i] } else { 0.0 }
+        let y = cut.b0 * x + s1
+        s1 = s2
+        s2 = cut.b2 * x - cut.a2 * y
+        if !y.is_finite() || !s2.is_finite() || y.abs() > 1.25 || s2.abs() > 2.0 {
+            fail Error { message: "state overflow" }
+        }
+        if s2.abs() > output.max_state { output.max_state = s2.abs() }
+        result.push(y)
+    }
+    // The next two samples are s1 and s2, then each decays by -a2
+    // every two frames. Report the remaining energy, including both slots.
+    output.tail_energy = output.tail_energy + (s1 * s1 + s2 * s2) / (1.0 - cut.a2 * cut.a2)
+    if output.tail_energy > 1e-48 { fail Error { message: "tail too long" } }
+    result
+}
+
+priv fn filtered(mode: str, input: [f64], rate: u64, mut output: FilterResult) -> Vec<f64> fails { Error } {
+    if mode == "cut" || mode == "rounded" || mode == "nonfinite" || mode == "overflow" {
+        output.center_hz = .Some(rate.to_f64() / 4.0)
+        return run_cut(input, section(mode), mut output)?
+    }
+    // Original symmetric five-tap FIR and its two scalar controls.
+    let taps: Vec<f64> = match mode {
+        "unity" => [1.0],
+        "half" => [0.5],
+        "fir" => [-0.0625, 0.25, 0.625, 0.25, -0.0625],
+        _ => fail Error { message: "invalid filter" }
+    }
+    output.bound = 0.0
+    for tap in taps { output.bound = output.bound + tap.abs() }
+    let count = input.len() + taps.len() - 1
+    let result = Vec.with_capacity<f64>(count)
+    for n in 0..count {
+        let sum = 0.0
+        for j in 0..taps.len() {
+            if j <= n && n - j < input.len() { sum = sum + input[n - j] * taps[j] }
+        }
+        result.push(sum)
+    }
+    result
+}
+
+priv fn filter_trial(args: [str]) -> FilterResult fails { Error } {
+    if args.len() != 4 { fail Error { message: "invalid trial" } }
+    let rate = std.num.parse_u64(args[2]) ?? 0
+    if "$rate" != args[2] || (rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000) {
+        fail Error { message: "invalid rate" }
+    }
+    if args[3] != "FL" && args[3] != "FR" { fail Error { message: "invalid channel" } }
+    let left = Vec.filled<f64>(65, 0.0)
+    let right = Vec.filled<f64>(65, 0.0)
+    for i in 0..65 {
+        let x = match args[1] {
+            "impulse" => if i == 0 { 1.0 } else { 0.0 },
+            "last" => if i == 64 { 1.0 } else { 0.0 },
+            "step" => 1.0,
+            "nyquist" => if i % 2 == 0 { 1.0 } else { -1.0 },
+            "aligned" => if i % 2 != 0 { 0.0 } else if i == 64 || i % 4 == 2 { 1.0 } else { -1.0 },
+            "edges" => if i < 60 { 0.0 } else if i == 60 || i == 64 { -1.0 } else { 1.0 },
+            _ => fail Error { message: "invalid signal" }
+        }
+        if args[3] == "FL" { left[i] = x } else { right[i] = x }
+    }
+    let report = FilterResult {}
+    let a = filtered(args[0], left, rate, mut report)?
+    let b = filtered(args[0], right, rate, mut report)?
+    report.left = a
+    report.right = b
+    report
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let report = filter_trial(std.os.args()) catch {
+            Error { message } => { std.sys.Stdio.eprintln(message); return 1 }
+        }
+        let line = std.json.encode(report)
+        line.push("\n")
+        let .Ok(_) = try std.sys.Stdio.write_out(line) else { return 1 }
+        0
+    }
+}

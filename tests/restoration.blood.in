@@ -1,0 +1,164 @@
+// Synthetic single-tap experiment. Report errors, never samples.
+@derive(std.Json)
+struct TrialErrors {
+    lag: Option<u64> = .None
+    gain_quarters: Option<i64> = .None
+    reference_energy: i64 = 0
+    raw_error: i64 = 0
+    residual: i64 = 0
+    first_half: i64 = 0
+    trusted_changes: u64 = 0
+}
+
+struct EchoTap {
+    lag: u64
+    quarters: i64
+    route: u64
+    source: u64
+    start: u64
+}
+
+// Fit only on a separate far-only interval. Require an exact unique
+// match to this deliberately narrow hypothesis before subtracting.
+priv fn fit_echo(render: [i64], observed: [i64], base: u64, route: u64) -> EchoTap fails { Error } {
+    let found: Option<EchoTap> = .None
+    for lag in 0..16 {
+        for code in 0..9 {
+            let gain = code.to_i64() - 4
+            let matched = true
+            for n in 0..observed.len() {
+                if render[base + n - lag] * gain / 4 != observed[n] {
+                    matched = false
+                    break
+                }
+            }
+            if matched {
+                if found.is_some() { fail Error { message: "ambiguous echo" } }
+                found = .Some(EchoTap { lag, quarters: gain, route, source: 1, start: base + observed.len() })
+            }
+        }
+    }
+    let .Some(model) = found else { fail Error { message: "unmodeled echo" } }
+    model
+}
+
+struct EchoStamp {
+    render_frame: Option<u64>
+    route: u64
+    source: u64
+}
+
+priv fn subtract(model: EchoTap, stamp: EchoStamp, render: [i64], n: u64, raw: i64) -> i64 fails { Error } {
+    if stamp.source != model.source || stamp.route != model.route ||
+       stamp.render_frame != .Some(model.start + n) || model.start + n >= render.len() {
+        fail Error { message: "echo reference invalid" }
+    }
+    raw - render[model.start + n - model.lag] * model.quarters / 4
+}
+
+priv fn trial(args: [str], cancel: i32) -> TrialErrors needs { Interrupt } fails { Error } {
+    if args.len() != 2 || (args[1] != "17" && args[1] != "23") { fail Error { message: "invalid trial" } }
+    let mode = args[0]
+    let echo = match mode {
+        "clean" | "noise" | "clip" | "gap" => false,
+        "far" | "overlap" | "retrain" | "clock" | "source" | "route" | "drift" | "lost" |
+        "mute" | "multipath" => true,
+        "retain" => fail Error { message: "retention unavailable" },
+        _ => fail Error { message: "invalid trial" }
+    }
+    let seed = std.num.parse_u64(args[1]) ?? 0
+    let random = seed
+    let far = Vec.with_capacity<i64>(400)
+    for _ in 0..400 {
+        random = (1664525 * random + 1013904223) % 4294967296
+        far.push(((random >> 19).to_i64() - 4096) * 4)
+    }
+    let stats = TrialErrors {}
+    let tap: Option<EchoTap> = .None
+    let base: u64 = 16
+    let route: u64 = 1
+    if echo {
+        // After a route change require a new, disjoint far-only interval.
+        let paths: u64 = if mode == "retrain" { 2 } else { 1 }
+        for path in 1..=paths {
+            check_cancel(cancel)?
+            let capture = Vec.with_capacity<i64>(128)
+            for i in base..(base + 128) {
+                capture.push(if mode == "mute" { 0 }
+                             else if mode == "multipath" { far[i - 7] / 2 + far[i - 5] / 4 }
+                             else if path == 1 { far[i - 7] / 2 } else { -far[i - 11] / 4 })
+            }
+            let fitted = fit_echo(far, capture, base, path)?
+            stats.lag = .Some(fitted.lag)
+            stats.gain_quarters = .Some(fitted.quarters)
+            tap = .Some(fitted)
+            base = base + 128
+            route = path
+        }
+    }
+    let clean = Vec.with_capacity<i64>(128)
+    let raw = Vec.with_capacity<i64>(128)
+    for n in 0..128 {
+        let near = ((n * 313 + seed) % 8192).to_i64() - 4096
+        let observed = near
+        if echo {
+            let i = base + n
+            let delayed = if route == 1 { far[i - 7] } else { far[i - 11] }
+            near = if mode == "far" { 0 } else { near + delayed / 4 }
+            observed = near + (if route == 1 { delayed / 2 } else { -delayed / 4 })
+        } else if mode == "noise" {
+            let level: i64 = if n < 64 { 32 } else { 64 }
+            observed = near + (if n % 2 == 0 { level } else { -level })
+        } else if mode == "clip" { observed = std.num.min(1500, std.num.max(-1500, near)) }
+        else if mode == "gap" && n >= 48 && n < 56 { observed = 0 }
+        clean.push(near)
+        raw.push(observed)
+    }
+    // Never fit to the held-out near-end interval. The only proposed repair
+    // is a linear estimate across a declared gap, rounded toward zero.
+    for n in 0..128 {
+        if n % 64 == 0 { check_cancel(cancel)? }
+        let output = raw[n]
+        if tap is .Some(model) {
+            let stamp = EchoStamp { render_frame: .Some(base + n), route, source: 1 }
+            if mode == "clock" { stamp.render_frame = .None }
+            if mode == "source" { stamp.source = 2 }
+            if mode == "route" { stamp.route = 2 }
+            if mode == "drift" && n >= 64 { stamp.render_frame = .Some(base + n + 1) }
+            let extent = if mode == "lost" { base + 64 } else { far.len() }
+            output = subtract(model, stamp, far[0..extent], n, raw[n])?
+        } else if mode == "gap" && n >= 48 && n < 56 {
+            output = ((56 - n).to_i64() * raw[47] + (n - 47).to_i64() * raw[56]) / 9
+        }
+        let before = raw[n] - clean[n]
+        let after = output - clean[n]
+        stats.reference_energy = stats.reference_energy + clean[n] * clean[n]
+        stats.raw_error = stats.raw_error + before * before
+        stats.residual = stats.residual + after * after
+        if n < 64 { stats.first_half = stats.first_half + after * after }
+        if before == 0 && after != 0 { stats.trusted_changes = stats.trusted_changes + 1 }
+    }
+    stats
+}
+
+priv fn restoration(args: [str]) needs { Interrupt, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let token = cancellation()?
+    defer end_cancel(token)?
+    let summary = std.json.encode(trial(args, token.fd)?)
+    summary.push("\n")
+    check_cancel(token.fd)?
+    std.sys.Stdio.write_out(summary)?
+    check_cancel(token.fd)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Interrupt } {
+        try {
+            restoration(std.os.args())?
+            0
+        } catch {
+            Error { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("output failed"); 1 }
+        }
+    }
+}

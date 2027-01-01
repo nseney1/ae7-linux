@@ -1,0 +1,83 @@
+// Test-only 48 kHz linked compressor. The independent lookahead detector
+// observes the dry signal and never sets an output gain or a ceiling.
+priv fn number(raw: str, reason: str) -> f64 fails { Error } {
+    let x = std.num.parse_f64(raw) catch { std.Malformed { .. } => fail Error { message: reason.clone() } }
+    if !x.is_finite() { fail Error { message: reason.clone() } }
+    x
+}
+
+priv fn static_change(p: f64, threshold: f64, ratio: f64, width: f64) -> f64 {
+    if p == 0.0 { return 0.0 }
+    let a = 20.0 * p.log10() - threshold
+    let c = 1.0 / ratio - 1.0
+    if a <= -width / 2.0 { return 0.0 }
+    if a >= width / 2.0 { return c * a }
+    let q = a + width / 2.0
+    c * q * q / (2.0 * width)
+}
+
+priv fn trial(args: [str]) -> Vec<f64> fails { Error } {
+    if args.len() < 9 || args.len() > 4103 || args.len() % 2 != 1 {
+        fail Error { message: "shape" }
+    }
+    if args[0] == "normalize" { fail Error { message: "normalization unavailable" } }
+    let fixed = args[0] == "fixed"
+    let db = number(args[1], "settings")?
+    let ratio = number(args[2], "settings")?
+    let width = number(args[3], "settings")?
+    let attack = number(args[4], "settings")?
+    let release = number(args[5], "settings")?
+    let ahead = std.num.parse_u64(args[6]) ?? 481
+    if (!fixed && args[0] != "compress") || db < -120.0 || db > 0.0 ||
+       ratio < 1.0 || ratio > 100.0 || width < 0.0 || width > 60.0 ||
+       attack < 0.0 || attack > 10.0 || release < 0.0 || release > 10.0 || ahead > 480 ||
+       (fixed && (ratio != 1.0 || width != 0.0 || attack != 0.0 || release != 0.0 || ahead != 0)) {
+        fail Error { message: "settings" }
+    }
+    let frames = (args.len() - 7) / 2
+    let dry = Vec.with_capacity<f64>(frames * 2)
+    for raw in args[7..] {
+        let sample = number(raw, "sample")?
+        if sample.abs() > 1.0 { fail Error { message: "sample" } }
+        dry.push(sample)
+    }
+    let out = Vec.with_capacity<f64>(frames * 4)
+    let gain = 0.0
+    let start: u64 = 0
+    while start < frames {
+        let end = std.num.min(start + 64, frames)
+        for i in start..end {
+            let l = dry[2 * i]
+            let r = dry[2 * i + 1]
+            let p = std.num.max(l.abs(), r.abs())
+            let target = if fixed { db } else { static_change(p, db, ratio, width) }
+            let tau = if target < gain { attack } else { release }
+            let alpha = if tau == 0.0 { 0.0 } else { std.f64.exp(-1.0 / (tau * 48000.0)) }
+            gain = alpha * gain + (1.0 - alpha) * target
+            let factor = std.f64.pow(10.0, gain / 20.0)
+            // Truncate the inclusive detector at the last available frame.
+            let peak = p
+            for j in (i + 1)..std.num.min(i + ahead + 1, frames) {
+                peak = std.num.max(peak, std.num.max(dry[2 * j].abs(), dry[2 * j + 1].abs()))
+            }
+            out.push(gain)
+            out.push(l * factor)
+            out.push(r * factor)
+            out.push(peak)
+        }
+        start = end
+    }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            std.sys.Stdio.write_out(std.json.encode(trial(std.os.args())?))?
+            0
+        } catch {
+            Error { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.sys.IoError { .. } => 1,
+        }
+    }
+}

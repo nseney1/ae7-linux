@@ -4,6 +4,10 @@
 
 ## Work after the first merge
 
+[Pull request 5](https://github.com/nseney1/ae7-linux/pull/5) merged the measured [worker](batches.md), [snapshot](snapshot.md) and [dry confirmation](dry-review.md) comparisons into development revision `c9dcd79f304a5e29e5bf0741bc9a20e6d93a02e8`. The staged tree at `5f5be60` passed 490 Python and three Blood tests in 569.94 seconds, with zero lint findings, the adapter and both archive suites. The clocks and expiry build at `a335263` had passed 489 Python and three Blood tests in 599.77 seconds. A further review identified three cost tables missing their data rows. A new documentation test first accepted an empty table. After adding the check, the first guide failure was in the speaker results. Recomputing all 31 rows from the original individual pairs restored all three tables. The merged tree matched the tested tree. No hosted checks were reported.
+
+The [complete stereo grid](analysis-grid.md) independently compared 26 files and 52 channel energies, including every final partial chunk at every supported rate and source width. Both working-tree runs produced the same numerical report. The measure and check commands stay in the checkout. The shipping summary is unchanged.
+
 The first five commits through `a0bd9a4f811d13388c345455ebdb90f2bdc6bbd2` reached `dev` as `b2645097ba73c879409cd93da4cc5b3a53e2140e` in [pull request 1](https://github.com/nseney1/ae7-linux/pull/1). Their tree IDs matched. On 2027-01-01 UTC, work on `feature/offline-reconstruction` started there with seven generated inputs copied byte-for-byte to `build/pre-reconstruction-e114114f-b598-4aab-b78e-6e6b374b1eb4/` using non-source suffixes. The [continuous reconstruction follow-up](band-model.md) and [duplex service measurements](duplex.md) report their own first failures, controls and machine limits. These checks leave the public schema and live behavior intact. Earlier evidence below retains its original identities.
 
 ### Follow-up verification

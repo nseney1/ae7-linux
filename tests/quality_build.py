@@ -14,7 +14,7 @@ def prefix(name, marker):
     return source.partition(marker)[0]
 
 
-def build(root, name):
+def build(root, name, *, stderr=None):
     shutil.copytree(ROOT / "src", root / "src")
     shutil.copyfile(ROOT / "build/version.blood", root / "src/version.blood")
     main = root / "src/main.blood"
@@ -63,7 +63,7 @@ def build(root, name):
     binary = root / name
     subprocess.run(["blood", "build", "--offline", "-o", binary], cwd=root,
                    env=dict(os.environ, BLOOD_CPU="generic", BLOOD_CC="clang-19",
-                            BLOOD_OFFLINE="1"), stdout=subprocess.PIPE, check=True, timeout=150)
+                            BLOOD_OFFLINE="1"), stdout=subprocess.PIPE, stderr=stderr, check=True, timeout=150)
     info = subprocess.check_output(["readelf", "-W", "--dyn-syms", "-d", binary],
                                    timeout=5, text=True)
     if "snd_" in info or "libasound" in info:
